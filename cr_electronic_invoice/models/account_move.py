@@ -1803,15 +1803,23 @@ class AccountInvoiceElectronic(models.Model):
         `reference_code`: what Hacienda reads in InformacionReferencia. For paths that reverse without the
         reversal wizard, such as a Point of Sale refund."""
         self.ensure_one()
-        document = self.env['reference.document'].search(
-            [('code', '=', REFERENCE_DOCUMENT_CODES.get(self.tipo_documento))], limit=1)
+        code = REFERENCE_DOCUMENT_CODES.get(self.tipo_documento)
+        if not code:
+            # The Point of Sale posts with _post, without action_post's «Incomplete reference data» check.
+            _logger.warning("%s (voucher type %s) has no Hacienda reference document type: the note that reverses "
+                            "it has no referenced document type and Hacienda will reject it", self.display_name,
+                            self.tipo_documento)
+        document = self.env['reference.document'].search([('code', '=', code)], limit=1) if code else \
+            self.env['reference.document']
         return {'invoice_id': self.id, 'reference_code_id': reference_code.id,
                 'reference_document_id': document.id}
 
     def _cr_refer_to_reversed_entry(self):
-        """A customer credit note made outside the reversal wizard (a Point of Sale refund without
-        cr_electronic_invoice_pos, for instance) only knows the document it reverses (reversed_entry_id): it
-        refers to it, with what Hacienda reads in InformacionReferencia and nobody else set. The referenced
+        """A customer credit note posted with action_post but made outside the reversal wizard (created from the
+        backend, an import or another module) only knows the document it reverses (reversed_entry_id): it refers
+        to it, with what Hacienda reads in InformacionReferencia and nobody else set. It does not cover the Point
+        of Sale, which posts its invoices with _post: there cr_electronic_invoice_pos sets the reference when it
+        creates the note (pos.order._cr_refund_reference). The referenced
         document type follows the reversed document (FE 01, TE 04...); the reference code is 01 «Anula
         Documento de Referencia» when the note reverses its whole amount, else 02 «Corrige monto». Whatever the
         wizard, the user or another module already set is kept."""

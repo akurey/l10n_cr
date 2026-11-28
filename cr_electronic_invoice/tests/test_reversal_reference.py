@@ -5,8 +5,8 @@ from odoo.tests.common import TransactionCase
 
 @tagged('post_install', '-at_install')
 class TestReversalReference(TransactionCase):
-    """A credit note made outside the reversal wizard (a Point of Sale refund) refers to the document it reverses:
-    without InformacionReferencia Hacienda rejects it."""
+    """A credit note posted with action_post but made outside the reversal wizard refers to the document it
+    reverses: without InformacionReferencia Hacienda rejects it."""
 
     @classmethod
     def setUpClass(cls):
@@ -32,8 +32,7 @@ class TestReversalReference(TransactionCase):
                                                  'tax_ids': [Command.clear()]})]})
 
     def _refund_of(self, document, amount):
-        """A credit note as Odoo makes it outside the wizard (the Point of Sale refund of an invoiced order,
-        without cr_electronic_invoice_pos): only reversed_entry_id."""
+        """A credit note as Odoo makes it outside the wizard: only reversed_entry_id."""
         note = self._document(False, amount, 'out_refund')
         note.reversed_entry_id = document
         note._cr_refer_to_reversed_entry()
@@ -47,6 +46,13 @@ class TestReversalReference(TransactionCase):
         self.assertEqual(note.invoice_id, ticket)
         self.assertEqual(note.reference_document_id.code, '04')
         self.assertEqual(note.reference_code_id.code, '01', "the whole amount: it annuls the ticket")
+
+    def test_a_document_without_a_hacienda_type_is_logged(self):
+        """The Point of Sale posts without action_post's check: an empty referenced document type is not silent."""
+        with self.assertLogs('odoo.addons.cr_electronic_invoice.models.account_move', 'WARNING') as logs:
+            vals = self._move('out_invoice', tipo_documento='disabled')._cr_reversal_reference_vals(self.code_06)
+        self.assertFalse(vals['reference_document_id'])
+        self.assertIn('no Hacienda reference document type', logs.output[0])
 
     def test_a_partial_refund_corrects_the_amount(self):
         invoice = self._document('FE', 9500)
