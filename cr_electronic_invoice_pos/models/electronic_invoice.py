@@ -215,9 +215,11 @@ class PosOrder(models.Model):
     def _cr_refund_reference(self, vals):
         """Odoo invoices the refund of an invoiced order as a credit note that only links the invoice it reverses
         (reversed_entry_id): it also needs the reference Hacienda reads (InformacionReferencia), or it is rejected.
-        The order's own reference code when it has one, else 06 «Devolución de mercancía», a return of goods."""
+        The order's own reference code when it has one, else 06 «Devolución de mercancía», a return of goods.
+        Only a credit note: Odoo also links the reversed invoice when an exchange (a return and a dearer purchase in
+        one order) comes out positive, but that is invoiced as an out_invoice and stays a plain invoice."""
         reversed_move = self.env['account.move'].browse(vals.get('reversed_entry_id'))
-        if not reversed_move:
+        if not reversed_move or vals.get('move_type') != 'out_refund':
             return vals
         code = self[:1].reference_code_id or self.env.ref('cr_electronic_invoice.ReferenceCode_6')
         return {**vals, **reversed_move._cr_reversal_reference_vals(code), 'tipo_documento': 'NC'}
