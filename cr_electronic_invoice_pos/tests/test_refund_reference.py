@@ -38,9 +38,15 @@ class TestRefundReference(TransactionCase):
         vals = {'move_type': 'out_invoice', 'reversed_entry_id': self.ticket.id, 'ref': 'S0002'}
         self.assertEqual(self.env['pos.order'].new({})._cr_refund_reference(dict(vals)), vals)
 
+    def test_the_refund_of_a_non_electronic_document_is_left_alone(self):
+        """Hacienda has no document type to refer to: an NC without InformacionReferencia would be rejected."""
+        self.ticket.tipo_documento = 'disabled'
+        vals = {'move_type': 'out_refund', 'reversed_entry_id': self.ticket.id}
+        self.assertEqual(self.env['pos.order'].new({})._cr_refund_reference(dict(vals)), vals)
+
     def _invoice_vals(self, core_vals):
         """pos.order._prepare_invoice_vals with what core's returns (move_type from the order's total, and
-        reversed_entry_id when it refunds an invoiced order)."""
+        reversed_entry_id when it refunds an invoiced order); core's takes no arguments, as the autospec checks."""
         with patch.object(PosOrder, '_prepare_invoice_vals', autospec=True, return_value=dict(core_vals)):
             return self.env['pos.order'].new({})._prepare_invoice_vals()
 
