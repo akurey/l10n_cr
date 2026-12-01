@@ -9,7 +9,9 @@ class IvaCodeType(models.Model):
     iva_tax_desc = fields.Char(string="VAT Tax Rate", default='N/A')
     iva_tax_code = fields.Char(string="VAT Rate Code", default='N/A')
     has_exoneration = fields.Boolean(string="Has Exoneration")
-    percentage_exoneration = fields.Integer(string="Percentage of VAT Exoneration")
+    # Points of the parent tax that are exonerated, in its own scale (13 = all of a 13 % IVA, 10.4 = 80 % of it):
+    # decimals, because 80 % of 13 is not a whole number.
+    percentage_exoneration = fields.Float(string="Percentage of VAT Exoneration", digits=(16, 2))
     tax_root = fields.Many2one("account.tax", string="Parent Tax")
     non_tax_deductible = fields.Boolean(string='Indicates if this tax is no deductible for Rent and VAT',)
 
