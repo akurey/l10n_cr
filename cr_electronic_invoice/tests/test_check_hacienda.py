@@ -54,6 +54,24 @@ class TestCheckHacienda(TransactionCase):
         self.assertEqual(self.invoice.state_tributacion, 'aceptado')
         self.assertEqual(sent, [['AHC_' + CLAVE + '.xml', 'FE_' + CLAVE + '.xml']])
 
+    def _answers(self):
+        return self.env['ir.attachment'].search([
+            ('res_model', '=', 'account.move'), ('res_id', '=', self.invoice.id),
+            ('res_field', '=', 'xml_respuesta_tributacion')])
+
+    def test_the_answer_is_one_attachment_and_never_an_empty_one(self):
+        """QA, 1-dic: the send left an empty AHC and the check added another: the invoice's field read the empty one.
+        An answer without XML stores nothing; every later answer replaces the one before."""
+        self._check_hacienda({'ind-estado': 'procesando'})
+        self.assertFalse(self._answers(), "no XML yet: nothing stored")
+        self._check_hacienda()
+        self.assertEqual(len(self._answers()), 1)
+        second = b'<MensajeHacienda>2</MensajeHacienda>'
+        self._check_hacienda({'ind-estado': 'aceptado', 'respuesta-xml': base64.b64encode(second)})
+        self.assertEqual(len(self._answers()), 1, "replaced, not added")
+        self.invoice.invalidate_recordset()
+        self.assertEqual(base64.b64decode(self.invoice.xml_respuesta_tributacion), second)
+
     def test_issue_date_is_kept(self):
         self._check_hacienda()
         self.assertEqual(self.invoice.date_issuance, '2026-11-26T10:00:00-06:00')
