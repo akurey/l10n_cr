@@ -45,7 +45,7 @@
             </xpath>
 
             <xpath expr="//button[@name='button_draft']" position="after">
-                <button name="action_send_mrs_to_hacienda" type="object" string="Send Receiver Message" invisible="move_type not in ('in_invoice', 'in_refund', 'entry') or tipo_documento == 'FEC'"/>
+                <button name="action_send_mrs_to_hacienda" type="object" string="Send Receiver Message" invisible="move_type not in ('in_invoice', 'in_refund') or tipo_documento == 'FEC'"/>
                 <button name="action_create_fec" type="object" string="Send FEC" invisible="tipo_documento != 'FEC' or state_tributacion not in (False, 'rechazado', 'error')"/>
                 <button name="create_partner_from_xml" class="oe_highlight" type="object" string="Create Provider" invisible="move_type in ('entry', 'out_invoice', 'out_refund') or partner_id != False or xml_supplier_approval == False"/>
             </xpath>
@@ -119,8 +119,9 @@
                 <field name="tariff_head" column_invisible="parent.frm_ws_ambiente == 'disabled'"/>
             </xpath>
 
+            <!-- Send only on the invoices and credit or debit notes to customers, never on a journal entry. -->
             <xpath expr="//button[@name='action_invoice_sent']" position="attributes">
-                <attribute name="invisible">False</attribute>
+                <attribute name="invisible">move_type not in ('out_invoice', 'out_refund')</attribute>
             </xpath>
 
             <xpath expr="(//field[@name='tax_totals'])" position="after">
