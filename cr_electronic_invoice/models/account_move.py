@@ -9,7 +9,7 @@ from odoo import models, fields, api, _
 from odoo.exceptions import UserError
 from odoo.tools.misc import get_lang
 from .qr_generator import GenerateQrCode
-from odoo.tools import html2plaintext
+from odoo.tools import float_round, html2plaintext
 from markupsafe import Markup
 from num2words import num2words
 
