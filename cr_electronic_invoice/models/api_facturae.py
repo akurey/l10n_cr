@@ -383,6 +383,12 @@ def credit_term_days(inv):
     return lines[:1].nb_days or 0
 
 
+def append_transaction_type(sb, tipo_documento, line):
+    """<TipoTransaccion> of a line, right after <UnidadMedida> (v4.4); the electronic ticket's schema has none."""
+    if line.get('tipoTransaccion') and tipo_documento in fe_enums.TRANSACTION_TYPE_DOCUMENTS:
+        sb.append('<TipoTransaccion>' + str(line['tipoTransaccion']) + '</TipoTransaccion>')
+
+
 def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
                 total_servicio_exento, totalServExonerado,
                 total_mercaderia_gravado, total_mercaderia_exento,
@@ -555,6 +561,7 @@ def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
 
             sb.append('<Cantidad>' + str(v['cantidad']) + '</Cantidad>')
             sb.append('<UnidadMedida>' + str(v['unidadMedida']) + '</UnidadMedida>')
+            append_transaction_type(sb, inv.tipo_documento, v)
             sb.append('<Detalle>' + str(v['detalle']) + '</Detalle>')
             sb.append('<PrecioUnitario>' + str(v['precioUnitario']) + '</PrecioUnitario>')
             sb.append('<MontoTotal>' + str(v['montoTotal']) + '</MontoTotal>')

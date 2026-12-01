@@ -17,6 +17,7 @@ from . import api_facturae
 from .identification import LEGAL_ID_CODE, clean_identification, is_legal_id
 from .reference_code import MANUAL_REFERENCE_CODE_DOMAIN
 from .. import extensions
+from .fe_enums import TRANSACTION_TYPES
 
 _logger = logging.getLogger(__name__)
 
@@ -44,6 +45,10 @@ class InvoiceLineElectronic(models.Model):
     frm_ws_ambiente = fields.Selection(related="company_id.frm_ws_ambiente")
 
     discount_note = fields.Char()
+    transaction_type = fields.Selection(
+        TRANSACTION_TYPES, string="Transaction type", default='01', required=True, copy=True,
+        help="TipoTransaccion of the line in the electronic document (v4.4). 03 is own use of goods, taxed: "
+             "13% IVA on the product's cost.")
     total_tax = fields.Float()
     third_party_id = fields.Many2one("res.partner", string="Third - other charges")
     tariff_head = fields.Char(string="Tariff item for export invoice")
@@ -72,10 +77,18 @@ class InvoiceLineElectronic(models.Model):
             taxes = taxes._cr_exonerated_for(move.partner_id, self._cr_cabys_code(), move.fiscal_position_id)
         return taxes
 
+    @api.depends('transaction_type')
     def _compute_price_unit(self):
         super()._compute_price_unit()
+        # Own use of goods, taxed (03): the base of the IVA is the cost, never the list price.
+        for line in self.filtered(lambda ln: ln.transaction_type == '03' and ln.product_id
+                                  and ln.move_id.is_sale_document(include_receipts=True)
+                                  and ln.display_type not in ('line_section', 'line_subsection', 'line_note')):
+            line.price_unit = line.product_id.uom_id._compute_price(line.product_id.standard_price,
+                                                                    line.product_uom_id or line.product_id.uom_id)
         for line in self.filtered(lambda l: l.product_id and l.move_id.is_sale_document(include_receipts=True)
                                   and l.move_id.show_exoneration and not l.is_imported
+                                  and l.transaction_type != '03'
                                   and l.display_type not in ('line_section', 'line_subsection', 'line_note')):
             move = line.move_id
             product_taxes = line.product_id.taxes_id._filter_taxes_by_company(move.company_id)
@@ -1331,7 +1344,8 @@ class AccountInvoiceElectronic(models.Model):
                                 "montoTotal": base_line,
                                 "subtotal": subtotal_line,
                                 "BaseImponible": subtotal_line,
-                                "unidadMedida": inv_line.product_uom_id and inv_line.product_uom_id.code or 'Sp'
+                                "unidadMedida": inv_line.product_uom_id and inv_line.product_uom_id.code or 'Sp',
+                                "tipoTransaccion": inv_line.transaction_type or '01',
                             }
 
                             if inv_line.product_id:
