@@ -72,3 +72,23 @@ tagName = {
     'FEE': 'FacturaElectronicaExportacion',  # Factura Electrónica de Exportación
     'REP': 'ReciboElectronicoPago'  # Recibo Electrónico de Pago
 }
+
+# Line transaction type (TipoTransaccion, v4.4): the codes of the official list.
+TRANSACTION_TYPES = [
+    ('01', 'Regular sale of goods and services'),
+    ('02', 'Own use of goods, exempt'),
+    ('03', 'Own use of goods, taxed'),
+    ('04', 'Own use of services, exempt'),
+    ('05', 'Own use of services, taxed'),
+    ('06', 'Membership fee'),
+    ('07', 'Membership fee, exempt'),
+    ('08', 'Capital goods for the issuer'),
+    ('09', 'Capital goods for the receiver'),
+    ('10', 'Capital goods for the issuer and the receiver'),
+    ('11', 'Capital goods for own use, exempt, for the issuer'),
+    ('12', 'Capital goods given for no consideration to third parties, exempt, for the issuer'),
+    ('13', 'No consideration to third parties'),
+]
+
+# The schemas that take <TipoTransaccion> in a line (the electronic ticket's does not).
+TRANSACTION_TYPE_DOCUMENTS = ('FE', 'ND', 'NC', 'FEC', 'FEE')

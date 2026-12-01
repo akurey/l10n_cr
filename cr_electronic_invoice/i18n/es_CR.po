@@ -3979,3 +3979,64 @@ msgid ""
 msgstr ""
 "Una exoneración de Zona Franca (tipo de autorización 08) siempre es del 100 "
 "%: ponga en 100 el porcentaje de exoneración del IVA del cliente."
+
+#. module: cr_electronic_invoice
+#: model:ir.model.fields,field_description:cr_electronic_invoice.field_account_move_line__transaction_type
+msgid "Transaction type"
+msgstr "Tipo de transacción"
+
+#. module: cr_electronic_invoice
+msgid "TipoTransaccion of the line in the electronic document (v4.4). 03 is own use of goods, taxed: 13% IVA on the product's cost."
+msgstr "TipoTransaccion de la línea en el comprobante electrónico (v4.4). 03 es autoconsumo de mercancía gravado: 13 % de IVA sobre el costo del producto."
+
+#. module: cr_electronic_invoice
+msgid "Regular sale of goods and services"
+msgstr "Venta normal de bienes y servicios (transacción general)"
+
+#. module: cr_electronic_invoice
+msgid "Own use of goods, exempt"
+msgstr "Mercancía de autoconsumo exento"
+
+#. module: cr_electronic_invoice
+msgid "Own use of goods, taxed"
+msgstr "Mercancía de autoconsumo gravado"
+
+#. module: cr_electronic_invoice
+msgid "Own use of services, exempt"
+msgstr "Servicio de autoconsumo exento"
+
+#. module: cr_electronic_invoice
+msgid "Own use of services, taxed"
+msgstr "Servicio de autoconsumo gravado"
+
+#. module: cr_electronic_invoice
+msgid "Membership fee"
+msgstr "Cuota de afiliación"
+
+#. module: cr_electronic_invoice
+msgid "Membership fee, exempt"
+msgstr "Cuota de afiliación exenta"
+
+#. module: cr_electronic_invoice
+msgid "Capital goods for the issuer"
+msgstr "Bienes de capital para el emisor"
+
+#. module: cr_electronic_invoice
+msgid "Capital goods for the receiver"
+msgstr "Bienes de capital para el receptor"
+
+#. module: cr_electronic_invoice
+msgid "Capital goods for the issuer and the receiver"
+msgstr "Bienes de capital para el emisor y el receptor"
+
+#. module: cr_electronic_invoice
+msgid "Capital goods for own use, exempt, for the issuer"
+msgstr "Bienes de capital de autoconsumo exento para el emisor"
+
+#. module: cr_electronic_invoice
+msgid "Capital goods given for no consideration to third parties, exempt, for the issuer"
+msgstr "Bienes de capital sin contraprestación a terceros exento para el emisor"
+
+#. module: cr_electronic_invoice
+msgid "No consideration to third parties"
+msgstr "Sin contraprestación a terceros"
