@@ -2,7 +2,7 @@ import re
 import json
 import requests
 from odoo import models, fields, api, _
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, ValidationError
 import phonenumbers
 import logging
 from datetime import datetime, timedelta, date
@@ -12,7 +12,7 @@ from .identification import LEGAL_ID_CODE, clean_identification, is_legal_id
 _logger = logging.getLogger(__name__)
 
 # Authorization type (nota 7) of a Free Trade Zone exoneration (Ley 7210, Ley 9635): granted by law, so it has no
-# expiration date and is always 100 %; it covers only the goods and services of the company's activity.
+# expiration date and exonerates the whole IVA; it covers only the goods and services of the company's activity.
 FREE_TRADE_ZONE = '08'
 
 
@@ -25,7 +25,12 @@ class PartnerElectronic(models.Model):
     has_exoneration = fields.Boolean(string="Has Exoneration?", required=False)
     type_exoneration = fields.Many2one("aut.ex", string="Authorization Type")
     exoneration_number = fields.Char()
-    percentage_exoneration = fields.Float(string="Percentage of VAT Exoneration", required=False)
+    # The exonerated rate in the tax's own scale, as the authorization states it: 13 exonerates all of a 13 % IVA,
+    # 10.4 is 80 % of it. Never above the IVA rate (EINV-10).
+    percentage_exoneration = fields.Float(
+        string="Percentage of VAT Exoneration", required=False, digits=(16, 2),
+        help="The exonerated rate, in the scale of the tax: 13 exonerates all of a 13% IVA, 10.4 exonerates 80% of "
+             "it. It cannot be more than the IVA rate.")
     institution_name = fields.Char(string="Exoneration Issuer")
     exoneration_issuer = fields.Many2one("issuer.ex", string="Exoneration Issuer")
     date_issue = fields.Date(string="Issue Date")
@@ -220,6 +225,23 @@ class PartnerElectronic(models.Model):
     def _compute_exoneration_free_trade_zone(self):
         for partner in self:
             partner.exoneration_free_trade_zone = partner.type_exoneration.code == FREE_TRADE_ZONE
+
+    @api.model
+    def _cr_exoneration_cap(self):
+        """The most an exoneration can take off: the highest rate of the company's sales IVA (13)."""
+        rates = self.env['account.tax'].sudo().search([
+            ('type_tax_use', '=', 'sale'), ('tax_code', '=', '01'), ('has_exoneration', '=', False),
+            ('amount_type', '=', 'percent')]).mapped('amount')
+        return max(rates or [13.0])
+
+    @api.constrains('percentage_exoneration')
+    def _check_percentage_exoneration(self):
+        cap = self._cr_exoneration_cap()
+        for partner in self.filtered('percentage_exoneration'):
+            if not 0 <= partner.percentage_exoneration <= cap:
+                raise ValidationError(_(
+                    "The exonerated rate must be between 0 and the IVA rate (%(cap)s): %(cap)s exonerates all of it, "
+                    "half of it is %(half)s.", cap=f'{cap:g}', half=f'{cap / 2:g}'))
 
     def _cr_exoneration_cabys(self):
         """The authorized CABYS codes, as a set of 13-digit codes: one per line, or separated by commas, semicolons

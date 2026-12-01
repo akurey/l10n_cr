@@ -4049,3 +4049,31 @@ msgstr "Sin contraprestación a terceros"
 #: model_terms:ir.ui.view,arch_db:account.view_move_form
 msgid "Search a name or Tax ID..."
 msgstr "Buscar nombre o cédula..."
+
+#. module: cr_electronic_invoice
+msgid "%(tax)s (rate %(rate)s exonerated)"
+msgstr "%(tax)s (tarifa %(rate)s exonerada)"
+
+#. module: cr_electronic_invoice
+msgid "The customer's exonerated rate must be between 0 and the IVA rate (%(cap)s)."
+msgstr "La tarifa exonerada del cliente debe estar entre 0 y la tarifa del IVA (%(cap)s)."
+
+#. module: cr_electronic_invoice
+msgid "A Free Trade Zone exoneration (authorization type 08) exonerates the whole IVA: set the customer's exonerated rate to %(cap)s."
+msgstr "Una exoneración de Zona Franca (tipo de autorización 08) exonera todo el IVA: ponga la tarifa exonerada del cliente en %(cap)s."
+
+#. module: cr_electronic_invoice
+msgid "«%(line)s»: its exoneration is not the customer's rate %(rate)s: %(update)s"
+msgstr "«%(line)s»: su exoneración no es la tarifa %(rate)s del cliente: %(update)s"
+
+#. module: cr_electronic_invoice
+msgid "The exonerated rate must be between 0 and the IVA rate (%(cap)s): %(cap)s exonerates all of it, half of it is %(half)s."
+msgstr "La tarifa exonerada debe estar entre 0 y la tarifa del IVA (%(cap)s): %(cap)s exonera todo el IVA y %(half)s la mitad."
+
+#. module: cr_electronic_invoice
+msgid "Exonerated Rate"
+msgstr "Tarifa exonerada"
+
+#. module: cr_electronic_invoice
+msgid "The exonerated rate, in the scale of the tax: 13 exonerates all of a 13% IVA, 10.4 exonerates 80% of it. It cannot be more than the IVA rate."
+msgstr "La tarifa exonerada, en la escala del impuesto: 13 exonera todo un IVA del 13 %, 10,4 exonera el 80 % de él. No puede ser mayor que la tarifa del IVA."

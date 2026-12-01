@@ -23,11 +23,12 @@ class IvaCodeType(models.Model):
     def _onchange_tax_root(self):
         self.tax_compute_exoneration()
 
-    def _cr_exoneration_tax(self, percentage, fiscal_position=False):
-        """The exonerated version of this sale IVA for a customer whose authorization exonerates `percentage` % of it:
-        found, or created once (tied to the fiscal position so that it is offered only there)."""
+    def _cr_exoneration_tax(self, exonerated_rate, fiscal_position=False):
+        """The exonerated version of this sale IVA for a customer whose authorization exonerates `exonerated_rate`
+        points of it (in the tax's own scale, never above its rate): found, or created once (tied to the fiscal
+        position so that it is offered only there)."""
         self.ensure_one()
-        points = float_round(self.amount * percentage / 100, 2)
+        points = float_round(min(exonerated_rate, self.amount), 2)
         # sudo: a salesperson invoicing an exonerated customer may not manage taxes; only this IVA's copy is made
         taxes = self.env['account.tax'].sudo()
         # archived copies too: a second copy with the same name could never be unarchived
@@ -38,7 +39,7 @@ class IvaCodeType(models.Model):
             tax.active = True
         if not tax:
             tax = self.sudo().copy({
-                'name': _('%(tax)s (%(percentage)s%% exonerated)', tax=self.name, percentage=f'{percentage:g}'),
+                'name': _('%(tax)s (rate %(rate)s exonerated)', tax=self.name, rate=f'{points:g}'),
                 'invoice_label': False,
                 'description': False, 'amount': self.amount - points, 'has_exoneration': True,
                 'tax_root': self.id, 'percentage_exoneration': points,
@@ -52,7 +53,7 @@ class IvaCodeType(models.Model):
         """These taxes of a sale line for an exonerated customer: the IVA becomes its exonerated version for the
         customer's percentage when the line's CABYS is in the customer's authorization, and stays the full IVA
         otherwise (also when the customer has no authorized CABYS yet). Other taxes are kept."""
-        authorized = cabys and 0 < partner.percentage_exoneration <= 100 and cabys in partner._cr_exoneration_cabys()
+        authorized = cabys and 0 < partner.percentage_exoneration and cabys in partner._cr_exoneration_cabys()
         result = self.browse()
         for tax in self:
             iva = tax.tax_root if tax.has_exoneration else tax
