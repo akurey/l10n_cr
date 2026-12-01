@@ -277,6 +277,7 @@
                                     <th>Exoneration Number</th>
                                     <th>Authorization Type</th>
                                     <th>Exoneration Issuer</th>
+                                    <th>Exonerated Rate</th>
                                     <th>Issue Date</th>
                                     <th>Expiration Date</th>
                                 </tr>
@@ -287,6 +288,7 @@
                                     <td><span t-field="o.partner_id.exoneration_number"/></td>
                                     <td><span t-field="o.partner_id.type_exoneration"/></td>
                                     <td><span t-field="o.partner_id.institution_name"/></td>
+                                    <td><span t-field="o.partner_id.percentage_exoneration"/></td>
                                     <td><span t-field="o.partner_id.date_issue"/></td>
                                     <td><span t-field="o.partner_id.date_expiration"/></td>
                                 </tr>

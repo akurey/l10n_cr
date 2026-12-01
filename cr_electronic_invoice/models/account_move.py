@@ -304,11 +304,13 @@ class AccountInvoiceElectronic(models.Model):
         if self.reversed_entry_id:
             return self._cr_reversal_exoneration_problems()
         partner = self.partner_id
-        if not 0 < partner.percentage_exoneration <= 100:
-            return [_('The customer\'s percentage of VAT exoneration must be between 0 and 100.')]
-        if partner.exoneration_free_trade_zone and partner.percentage_exoneration != 100:
-            return [_('A Free Trade Zone exoneration (authorization type 08) is always 100 %: set the customer\'s '
-                      'percentage of VAT exoneration to 100.')]
+        cap = partner._cr_exoneration_cap()
+        if not 0 < partner.percentage_exoneration <= cap:
+            return [_('The customer\'s exonerated rate must be between 0 and the IVA rate (%(cap)s).',
+                      cap=f'{cap:g}')]
+        if partner.exoneration_free_trade_zone and partner.percentage_exoneration != cap:
+            return [_('A Free Trade Zone exoneration (authorization type 08) exonerates the whole IVA: set the '
+                      'customer\'s exonerated rate to %(cap)s.', cap=f'{cap:g}')]
         authorized = partner._cr_exoneration_cabys()
         update = _('choose the fiscal position again and press «Update Taxes and Accounts».')
         problems = []
@@ -323,14 +325,14 @@ class AccountInvoiceElectronic(models.Model):
                     problems.append(_('«%(line)s»: the exonerated tax «%(tax)s» has no Parent Tax.',
                                       line=line.name, tax=tax.name))
                     continue
-                expected = float_round(tax.tax_root.amount * partner.percentage_exoneration / 100, 2)
+                expected = float_round(min(partner.percentage_exoneration, tax.tax_root.amount), 2)
                 if cabys not in authorized:
                     problems.append(_('«%(line)s»: its CABYS code (%(cabys)s) is not in the customer\'s authorization.',
                                       line=line.name, cabys=line._cr_cabys_code() or '-'))
                 elif float_compare(tax.percentage_exoneration, expected, precision_digits=2):
-                    problems.append(_('«%(line)s»: its exoneration is not the customer\'s %(percentage)s%%: '
+                    problems.append(_('«%(line)s»: its exoneration is not the customer\'s rate %(rate)s: '
                                       '%(update)s', line=line.name, update=update,
-                                      percentage=f'{partner.percentage_exoneration:g}'))
+                                      rate=f'{partner.percentage_exoneration:g}'))
         return problems
 
     def _cr_exoneration_missing_fields(self):
