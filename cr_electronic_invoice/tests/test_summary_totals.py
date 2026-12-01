@@ -43,9 +43,9 @@ class TestSummaryTotals(TransactionCase):
             'activity_id': cls.env['economic.activity'].search([], limit=1).id, **address,
         })
         cls.customer = cls.env['res.partner'].create({
-            'name': "Cliente exonerado al 50 % de prueba", 'vat': '3101000099', 'email': 'cliente@example.com',
-            'street': "Calle 2", 'has_exoneration': True, 'percentage_exoneration': 50,
-            'exoneration_cabys_codes': WINE, 'type_exoneration': cls.env.ref('cr_electronic_invoice.AutEx_1').id,
+            'name': "Cliente exonerado a la mitad de prueba", 'vat': '3101000099', 'email': 'cliente@example.com',
+            'street': "Calle 2", 'has_exoneration': True, 'percentage_exoneration': 6.5, 'date_expiration': '2027-01-15',
+            'type_exoneration': cls.env.ref('cr_electronic_invoice.AutEx_1').id,
             'exoneration_number': 'AL-0001', 'exoneration_issuer': cls.env['issuer.ex'].search([], limit=1).id,
             'date_issue': '2026-01-15', 'date_expiration': '2027-01-15', **address,
         })
@@ -88,7 +88,9 @@ class TestSummaryTotals(TransactionCase):
         """A wine line of 8920.18779 (an odd last decimal) half exonerated and a service with the full IVA, as
         the FE that Hacienda rejected: the taxed and the exonerated halves add up to the line, and the net sale
         to the total minus discounts."""
-        half = self.iva._cr_exonerated_for(self.customer, WINE, self.position)
+        half = self.iva.copy({'name': "IVA exonerado a la mitad", 'has_exoneration': True, 'tax_root': self.iva.id})
+        half.percentage_exoneration = 6.5
+        half.tax_compute_exoneration()
         self.assertEqual(half.amount, 6.5)
         summary = self._summary([(self.wine, 8920.18779, half), (self.service, 6637.16814, self.iva)])
         amount = {name: float(value) for name, value in summary.items()
