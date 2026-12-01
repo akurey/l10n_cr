@@ -383,6 +383,26 @@ def credit_term_days(inv):
     return lines[:1].nb_days or 0
 
 
+def store_hacienda_answer(inv, xml_answer):
+    """Hacienda's answer (AHC) in the invoice's own field, as ONE attachment: a later answer replaces the earlier one,
+    and an answer without its XML (the first, right after sending) stores nothing instead of an empty file that the
+    field would then read."""
+    inv.fname_xml_respuesta_tributacion = 'AHC_' + inv.number_electronic + '.xml'
+    if not xml_answer:
+        return
+    attachments = inv.env['ir.attachment'].sudo().search([
+        ('res_model', '=', inv._name), ('res_id', '=', inv.id), ('res_field', '=', 'xml_respuesta_tributacion')],
+        order='id')
+    values = {'name': inv.fname_xml_respuesta_tributacion, 'datas': xml_answer, 'mimetype': 'text/xml',
+              'res_name': inv.fname_xml_respuesta_tributacion}
+    if attachments:
+        attachments[-1].write(values)
+        (attachments - attachments[-1]).unlink()
+    else:
+        inv.env['ir.attachment'].sudo().create(dict(
+            values, type='binary', res_model=inv._name, res_id=inv.id, res_field='xml_respuesta_tributacion'))
+
+
 def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
                 total_servicio_exento, totalServExonerado,
                 total_mercaderia_gravado, total_mercaderia_exento,
@@ -1276,17 +1296,7 @@ def consulta_documentos(self, inv, env, token_m_h, date_cr, xml_firmado):
 
     # Si fue aceptado o rechazado por haciendo se carga la respuesta
     if (estado_m_h in ['aceptado', 'rechazado']) or (inv.move_type in ['out_invoice', 'out_refund']):
-        inv.fname_xml_respuesta_tributacion = 'AHC_' + inv.number_electronic + '.xml'
-
-        # inv.xml_respuesta_tributacion = response_json.get('respuesta-xml')
-        self.env['ir.attachment'].create({'name': inv.fname_xml_respuesta_tributacion,
-                                          'type': 'binary',
-                                          'datas': response_json.get('respuesta-xml'),
-                                          'res_model': inv._name,
-                                          'res_id': inv.id,
-                                          'res_field': 'xml_respuesta_tributacion',
-                                          'res_name': inv.fname_xml_respuesta_tributacion,
-                                          'mimetype': 'text/xml'})
+        store_hacienda_answer(inv, response_json.get('respuesta-xml'))
 
     # Si fue aceptado por Hacienda y es un factura de cliente o nota de crédito, se envía el correo con los documentos
     # Customer documents: mailed once, on the check that turns them 'aceptado' from any other state (as the cron
