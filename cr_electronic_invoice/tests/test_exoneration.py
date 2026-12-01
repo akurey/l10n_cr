@@ -76,7 +76,7 @@ class TestExoneration(TransactionCase):
         self.assertEqual(self._exonerated(''), self.iva, "a line without CABYS")
 
     def test_a_value_above_the_tax_rate_is_refused(self):
-        """EINV-10: the cap is the tax's own rate; the old percentage scale (100, 80) is refused, not read as points."""
+        """EINV-10: the cap is the tax's rate; the old percentage scale (100, 80) is refused."""
         for value in (13.01, 20, 80, 100, -1):
             with self.assertRaises(ValidationError, msg=value):
                 self.customer.percentage_exoneration = value
