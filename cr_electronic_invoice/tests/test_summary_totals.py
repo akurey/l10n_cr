@@ -43,8 +43,8 @@ class TestSummaryTotals(TransactionCase):
             'activity_id': cls.env['economic.activity'].search([], limit=1).id, **address,
         })
         cls.customer = cls.env['res.partner'].create({
-            'name': "Cliente exonerado al 50 % de prueba", 'vat': '3101000099', 'email': 'cliente@example.com',
-            'street': "Calle 2", 'has_exoneration': True, 'percentage_exoneration': 50,
+            'name': "Cliente exonerado a la mitad de prueba", 'vat': '3101000099', 'email': 'cliente@example.com',
+            'street': "Calle 2", 'has_exoneration': True, 'percentage_exoneration': 6.5,
             'exoneration_cabys_codes': WINE, 'type_exoneration': cls.env.ref('cr_electronic_invoice.AutEx_1').id,
             'exoneration_number': 'AL-0001', 'exoneration_issuer': cls.env['issuer.ex'].search([], limit=1).id,
             'date_issue': '2026-01-15', 'date_expiration': '2027-01-15', **address,
