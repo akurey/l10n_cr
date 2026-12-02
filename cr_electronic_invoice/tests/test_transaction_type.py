@@ -143,6 +143,9 @@ class TestTransactionType(TransactionCase):
     def test_the_labels_and_the_help_are_translated(self):
         """The .po entries need their model reference, or Odoo drops them silently."""
         self.env['res.lang']._activate_lang('es_CR')
+        # Activating the language does not load the terms of the module: a clean database has none yet.
+        self.env['ir.module.module'].search([('name', '=', 'cr_electronic_invoice')])._update_translations(
+            'es_CR', overwrite=True)
         info = self.env['account.move.line'].with_context(lang='es_CR').fields_get(['transaction_type'])['transaction_type']
         self.assertEqual(dict(info['selection'])['03'], "Mercancía de autoconsumo gravado")
         self.assertEqual(dict(info['selection'])['13'], "Sin contraprestación a terceros")
