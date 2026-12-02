@@ -8,6 +8,7 @@ from odoo.tests.common import TransactionCase
 
 from ..models import api_facturae
 from ..models.account_move import EXONERATION_FISCAL_POSITION
+from .test_reference_xsd import reference_schema
 
 WINE = '2421200000100'  # CABYS: wine of fresh grapes
 DELIVERY = '6803000000000'  # CABYS: local delivery services
@@ -364,6 +365,7 @@ class TestExoneration(TransactionCase):
                              side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
             invoice.generate_and_send_invoice()
         self.assertEqual(len(signed), 1, repr(invoice.einvoice_error_detail))
+        self.signed_xml = signed[0]
         summary = etree.fromstring(signed[0].encode()).xpath('//*[local-name()="ResumenFactura"]')[0]
 
         def value(node, name):
@@ -407,6 +409,25 @@ class TestExoneration(TransactionCase):
         self.assertEqual(self._summary_of(supplier, [(self.wine, 1000, half)], 5, 'FEC'),
                          ([('01', '08', 65.0)], 65.0), "partial")
         self.assertEqual(self._summary_of(supplier, [(laptop, 1000, full)], 6, 'FEC'), ([], 0.0), "complete")
+
+    def test_an_fec_carries_the_reference_the_schema_requires(self):
+        """EINV-15: the v4.4 schema of the FEC requires <InformacionReferencia> (Hacienda rejected the FEC without it).
+        With no reference chosen by the user, the FEC refers to the supplier's document: type 99 described in
+        TipoDocRefOTRO, code 04, the invoice date, and no <Numero> when the bill has no supplier reference."""
+        supplier = self.env['res.partner'].create({'name': "Proveedor de prueba"})
+        self._summary_of(supplier, [(self.wine, 1000, self.iva)], 8, 'FEC')
+        references = etree.fromstring(self.signed_xml.encode()).xpath('//*[local-name()="InformacionReferencia"]')
+        self.assertEqual(len(references), 1, "exactly one reference, before the signature")
+        reference = references[0]
+        self.assertEqual([etree.QName(node).localname for node in reference],
+                         ['TipoDocIR', 'TipoDocRefOTRO', 'FechaEmisionIR', 'Codigo', 'Razon'])
+        self.assertEqual(reference.xpath('string(*[local-name()="TipoDocIR"])'), '99')
+        self.assertEqual(reference.xpath('string(*[local-name()="TipoDocRefOTRO"])'), 'Documento del proveedor')
+        self.assertEqual(reference.xpath('string(*[local-name()="Codigo"])'), '04')
+        self.assertEqual(reference.xpath('string(*[local-name()="FechaEmisionIR"])'), '2026-11-27T12:00:00-06:00')
+        schema, namespace = reference_schema('FacturaElectronicaCompra_V4.4.xsd')
+        self.assertEqual(etree.QName(reference).namespace, namespace)
+        self.assertTrue(schema.validate(reference), schema.error_log.last_error)
 
     def test_the_tax_breakdown_of_an_export_keeps_the_zero_rate(self):
         """An FEE carries no exoneration; a code at 0 % because of its rate keeps its breakdown, as it always did."""

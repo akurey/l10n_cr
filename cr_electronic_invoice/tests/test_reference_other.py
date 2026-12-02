@@ -47,6 +47,15 @@ class TestReferenceOther(TransactionCase):
                           reference_document_id=self.document_01.id)
         self.assertEqual(self._reference(move).findtext('CodigoReferenciaOTRO'), 'Ajuste <A & B>')
 
+    def test_numero_is_left_out_when_there_is_none(self):
+        """<Numero> is optional: a reference without a document number never writes "False" or an empty node."""
+        move = self._move(reference_code_id=self.code_01.id, reference_document_id=self.document_01.id)
+        for number in (False, ''):
+            sb = api_facturae.StringBuilder()
+            api_facturae.append_reference_info(
+                sb, move, '01', number, '2026-10-20T12:00:00-06:00', '01', 'Motivo')
+            self.assertNotIn('Numero', [child.tag for child in etree.fromstring(str(sb).encode())])
+
     def test_no_other_nodes_without_code_99(self):
         move = self._move(reference_code_id=self.code_01.id, reference_document_id=self.document_01.id,
                           reference_code_other='Ignorado', reference_document_other='Ignorado')

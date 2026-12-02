@@ -35,6 +35,8 @@ MAX_SEND_ATTEMPTS = 10
 EINVOICE_ISSUE_ACTIVITY = 'cr_electronic_invoice.mail_activity_einvoice_issue'
 # Reference document type (reference.document code) of each electronic document type.
 REFERENCE_DOCUMENT_CODES = {'FE': '01', 'ND': '02', 'NC': '03', 'TE': '04', 'FEE': '19'}
+# TipoDocRefOTRO of the reference an FEC carries by default (Hacienda: 5 to 100 characters).
+FEC_REFERENCE_DOCUMENT_OTHER = 'Documento del proveedor'
 
 
 class InvoiceLineElectronic(models.Model):
@@ -1237,7 +1239,20 @@ class AccountInvoiceElectronic(models.Model):
                         numero_documento_referencia = inv.ref
                         codigo_referencia = inv.reference_code_id.code
                         razon_referencia = f"{inv.reference_code_id.name} - {inv.reference_document_id.name}"
-                        
+                    if inv.tipo_documento == 'FEC' and not tipo_documento_referencia:
+                        # v4.4: <InformacionReferencia> is required on the FEC (the XSD has no minOccurs="0"), and the
+                        # user rarely fills it. By default the FEC refers to the supplier's own document: type 99
+                        # "Otros" described in TipoDocRefOTRO, code 04 "Referencia a otro documento". A reference the
+                        # user chose (the branches above) is kept.
+                        reference_code = self.env.ref('cr_electronic_invoice.ReferenceCode_4')
+                        tipo_documento_referencia = '99'
+                        inv.reference_document_other = inv.reference_document_other or FEC_REFERENCE_DOCUMENT_OTHER
+                        numero_documento_referencia = (inv.ref or '').strip()[:50]
+                        invoice_date = inv.invoice_date or fields.Date.context_today(inv)
+                        fecha_emision_referencia = invoice_date.strftime("%Y-%m-%d") + "T12:00:00-06:00"
+                        codigo_referencia = reference_code.code
+                        razon_referencia = f"{reference_code.name} - {FEC_REFERENCE_DOCUMENT_OTHER}"
+
                     if inv.invoice_payment_term_id:
                         sale_conditions = inv.invoice_payment_term_id.sale_conditions_id and \
                             inv.invoice_payment_term_id.sale_conditions_id.code or '01'
