@@ -96,3 +96,18 @@ class TestPartnerPlaceholder(TransactionCase):
         spec.loader.exec_module(module)
         module.migrate(self.env.cr, '19.0.1.0.0')
         self._assert_cedula(move)
+
+
+@tagged('post_install', '-at_install')
+class TestFreeTradeZoneTranslation(TransactionCase):
+    """The Free Trade Zone label and help of the customer are in Spanish: the .po entries carry their model reference,
+    or Odoo drops them silently."""
+
+    def test_the_label_and_the_help_are_translated(self):
+        self.env['res.lang']._activate_lang('es_CR')
+        self.env['ir.module.module'].search([('name', '=', 'cr_electronic_invoice')])._update_translations(
+            'es_CR', overwrite=True)
+        info = self.env['res.partner'].with_context(lang='es_CR').fields_get(
+            ['exoneration_free_trade_zone'])['exoneration_free_trade_zone']
+        self.assertEqual(info['string'], "Exoneración de Zona Franca")
+        self.assertIn("la otorga la ley", info['help'])
