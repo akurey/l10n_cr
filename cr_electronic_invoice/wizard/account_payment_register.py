@@ -62,16 +62,7 @@ class AccountPaymentRegister(models.TransientModel):
                 payment.state_tributacion = estado_m_h
 
                 if estado_m_h != 'procesando':
-                    payment.fname_xml_respuesta_tributacion = f"AHC_{payment.clave}.xml"
-                    self.env['ir.attachment'].create({
-                        'name': payment.fname_xml_respuesta_tributacion,
-                        'type': 'binary',
-                        'datas': response_json_consulta_clave.get('respuesta-xml'),
-                        'res_model': 'account.payment',
-                        'res_id': payment.id,
-                        'res_field': 'xml_respuesta_tributacion',
-                        'res_name': payment.fname_xml_respuesta_tributacion,
-                        'mimetype': 'text/xml',
-                    })
+                    api_facturae.store_hacienda_answer(
+                        payment, response_json_consulta_clave.get('respuesta-xml'), key=payment.clave)
 
         return payments
