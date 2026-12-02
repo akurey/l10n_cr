@@ -4054,3 +4054,8 @@ msgstr "Bienes de capital sin contraprestación a terceros exento para el emisor
 #: model:ir.model.fields.selection,name:cr_electronic_invoice.selection__account_move_line__transaction_type__13
 msgid "No consideration to third parties"
 msgstr "Sin contraprestación a terceros"
+
+#. module: cr_electronic_invoice
+#: model_terms:ir.ui.view,arch_db:account.view_move_form
+msgid "Search a name or Tax ID..."
+msgstr "Buscar nombre o cédula..."
