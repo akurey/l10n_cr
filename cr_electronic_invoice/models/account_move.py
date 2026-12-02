@@ -974,15 +974,7 @@ class AccountInvoiceElectronic(models.Model):
                     i.state_tributacion = estado_m_h
 
                 if estado_m_h == 'aceptado':
-                    i.fname_xml_respuesta_tributacion = 'AHC_' + i.number_electronic + '.xml'
-                    self.env['ir.attachment'].create({'name': i.fname_xml_respuesta_tributacion,
-                                                      'type': 'binary',
-                                                      'datas': response_json.get('respuesta-xml'),
-                                                      'res_model': i._name,
-                                                      'res_id': i.id,
-                                                      'res_field': 'xml_respuesta_tributacion',
-                                                      'res_name': i.fname_xml_respuesta_tributacion,
-                                                      'mimetype': 'text/xml'})
+                    api_facturae.store_hacienda_answer(i, response_json.get('respuesta-xml'))
 
                     if i.tipo_documento != 'FEC' and i.partner_id and i.partner_id.email:
                         # The template the database uses for this document (invoice or credit note, or a
@@ -1014,15 +1006,7 @@ class AccountInvoiceElectronic(models.Model):
 
                 elif estado_m_h in ('firma_invalida'):
                     if i.error_count > 10:
-                        i.fname_xml_respuesta_tributacion = 'AHC_' + i.number_electronic + '.xml'
-                        self.env['ir.attachment'].create({'name': i.fname_xml_respuesta_tributacion,
-                                                          'type': 'binary',
-                                                          'datas': response_json.get('respuesta-xml'),
-                                                          'res_model': i._name,
-                                                          'res_id': i.id,
-                                                          'res_field': 'xml_respuesta_tributacion',
-                                                          'res_name': i.fname_xml_respuesta_tributacion,
-                                                          'mimetype': 'text/xml'})
+                        api_facturae.store_hacienda_answer(i, response_json.get('respuesta-xml'))
                         i.state_email = 'fe_error'
                         _logger.info(_('email not sent - invoice rejected'))
                     else:
@@ -1031,15 +1015,7 @@ class AccountInvoiceElectronic(models.Model):
 
                 elif estado_m_h == 'rechazado':
                     i.state_email = 'fe_error'
-                    i.fname_xml_respuesta_tributacion = 'AHC_' + i.number_electronic + '.xml'
-                    self.env['ir.attachment'].create({'name': i.fname_xml_respuesta_tributacion,
-                                                      'type': 'binary',
-                                                      'datas': response_json.get('respuesta-xml'),
-                                                      'res_model': i._name,
-                                                      'res_id': i.id,
-                                                      'res_field': 'xml_respuesta_tributacion',
-                                                      'res_name': i.fname_xml_respuesta_tributacion,
-                                                      'mimetype': 'text/xml'})
+                    api_facturae.store_hacienda_answer(i, response_json.get('respuesta-xml'))
                     xml_errors = api_facturae.rejection_detail(response_json.get('respuesta-xml'))
                     i.write({'state_tributacion': 'rechazado',
                              'einvoice_error_detail': xml_errors or _(
