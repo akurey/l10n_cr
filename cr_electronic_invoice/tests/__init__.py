@@ -21,4 +21,3 @@ from . import test_reversal_reference
 from . import test_summary_totals
 from . import test_transaction_type
 from . import test_ui_texts
-from . import test_exoneration_scale

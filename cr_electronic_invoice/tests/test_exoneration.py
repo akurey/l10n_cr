@@ -17,7 +17,7 @@ KEY = '50627112600310112345600200001010000000008100000008'  # electronic key of 
 
 @tagged('post_install', '-at_install')
 class TestExoneration(TransactionCase):
-    """EINV-10: the exonerated tax, in the scale of the tax, goes to Hacienda as it is; the data the authorization needs."""
+    """A customer's authorization exonerates a percentage of the IVA, only on its CABYS codes."""
 
     @classmethod
     def setUpClass(cls):
@@ -37,7 +37,8 @@ class TestExoneration(TransactionCase):
         cls.position = cls.env['account.fiscal.position'].create(
             {'name': EXONERATION_FISCAL_POSITION, 'company_id': company.id})
         cls.customer = cls.env['res.partner'].create({
-            'name': "Cliente exonerado de prueba", 'percentage_exoneration': 6.5,
+            'name': "Cliente exonerado de prueba", 'percentage_exoneration': 50,
+            'exoneration_cabys_codes': f"{WINE}\n2421100000000",
         })
         cls.wine = cls.env['product.product'].create(
             {'name': "Vino de prueba", 'cabys_code': WINE, 'taxes_id': [Command.set(cls.iva.ids)]})
@@ -46,7 +47,183 @@ class TestExoneration(TransactionCase):
         cls.env['account.journal'].create({'name': "Ventas exoneración", 'type': 'sale', 'code': 'TEXO'})
         cls.costa_rica, cls.group = cr, group
 
-    def _exonerated(self, points):
+    def _exonerated(self, cabys, customer=None):
+        return self.iva._cr_exonerated_for(customer or self.customer, cabys, self.position)
+
+    def test_the_authorized_codes_are_read_from_any_layout(self):
+        self.customer.exoneration_cabys_codes = f"{WINE}, 2421-1000-00000;\n 421300000100 texto"
+        self.assertEqual(self.customer._cr_exoneration_cabys(), {WINE, '2421100000000', '0421300000100'})
+
+    def test_half_of_the_iva_on_an_authorized_line(self):
+        tax = self._exonerated(WINE)
+        self.assertEqual((tax.amount, tax.percentage_exoneration, tax.has_exoneration, tax.tax_root),
+                         (6.5, 6.5, True, self.iva))
+        self.assertIn(self.position, tax.fiscal_position_ids, "offered only with the exoneration position")
+        self.assertEqual(self._exonerated(WINE), tax, "created once per percentage")
+
+    def test_in_full(self):
+        self.customer.percentage_exoneration = 100
+        tax = self._exonerated(WINE)
+        self.assertEqual((tax.amount, tax.percentage_exoneration), (0, 13))
+
+    def test_a_line_outside_the_authorization_keeps_the_full_iva(self):
+        self.assertEqual(self._exonerated(DELIVERY), self.iva)
+        self.assertEqual(self._exonerated(WINE)._cr_exonerated_for(self.customer, DELIVERY, self.position), self.iva,
+                         "an exonerated tax goes back to the full IVA")
+        self.assertEqual(self._exonerated(''), self.iva, "a line without CABYS")
+
+    def test_a_percentage_out_of_range_exonerates_nothing(self):
+        self.customer.percentage_exoneration = 130
+        self.assertEqual(self._exonerated(WINE), self.iva)
+
+    def test_another_exoneration_position_also_offers_the_tax(self):
+        tax = self._exonerated(WINE)
+        other = self.env['account.fiscal.position'].create({'name': EXONERATION_FISCAL_POSITION})
+        self.assertEqual(self.iva._cr_exoneration_tax(50, other), tax)
+        self.assertIn(other, tax.fiscal_position_ids)
+
+    def test_a_price_with_the_iva_included_drops_with_the_exoneration(self):
+        included = self.env['account.tax'].create({
+            'name': "IVA incluido de prueba", 'amount': 13, 'type_tax_use': 'sale', 'tax_code': '01',
+            'iva_tax_code': '08', 'price_include_override': 'tax_included', 'tax_group_id': self.group.id,
+            'country_id': self.costa_rica.id,
+        })
+        self.wine.write({'lst_price': 113, 'taxes_id': [Command.set(included.ids)]})
+        self.customer.percentage_exoneration = 100
+        invoice = self.env['account.move'].new({
+            'move_type': 'out_invoice', 'partner_id': self.customer.id, 'fiscal_position_id': self.position.id,
+            'invoice_line_ids': [Command.create({'product_id': self.wine.id})],
+        })
+        line = invoice.invoice_line_ids
+        line._compute_tax_ids()
+        line._compute_price_unit()
+        self.assertEqual(line.tax_ids.amount, 0)
+        self.assertAlmostEqual(line.price_unit, 100, 2, "the customer pays the price without the IVA")
+
+    def test_no_authorized_code_exonerates_nothing(self):
+        self.customer.exoneration_cabys_codes = False
+        self.assertEqual(self._exonerated(WINE), self.iva)
+
+    def test_other_taxes_are_kept(self):
+        taxes = (self.iva | self.service)._cr_exonerated_for(self.customer, WINE, self.position)
+        self.assertIn(self.service, taxes)
+        self.assertEqual(len(taxes), 2)
+
+    def test_an_invoice_line_follows_the_authorization(self):
+        invoice = self.env['account.move'].new({
+            'move_type': 'out_invoice', 'partner_id': self.customer.id, 'fiscal_position_id': self.position.id,
+            'invoice_line_ids': [Command.create({'product_id': self.wine.id}),
+                                 Command.create({'product_id': self.delivery.id})],
+        })
+        wine, delivery = invoice.invoice_line_ids
+        self.assertEqual(wine._get_computed_taxes().amount, 6.5)
+        self.assertEqual(delivery._get_computed_taxes(), self.iva)
+
+    def test_a_wrong_exoneration_is_reported_before_sending(self):
+        full = self.iva._cr_exoneration_tax(100, self.position)
+        invoice = self.env['account.move'].new({
+            'move_type': 'out_invoice', 'partner_id': self.customer.id, 'fiscal_position_id': self.position.id,
+            'invoice_line_ids': [
+                Command.create({'product_id': self.wine.id, 'name': "Vino", 'tax_ids': [Command.set(full.ids)]}),
+                Command.create({'product_id': self.delivery.id, 'name': "Envío", 'tax_ids': [Command.set(full.ids)]}),
+            ],
+        })
+        problems = invoice.with_context(lang='en_US')._cr_exoneration_problems()
+        self.assertEqual(len(problems), 2)
+        self.assertIn("50%", problems[0], "the customer's percentage changed: update the taxes")
+        self.assertIn(DELIVERY, problems[1], "a CABYS the authorization does not cover")
+        invoice.invoice_line_ids[0].tax_ids = self.iva
+        invoice.invoice_line_ids[1].tax_ids = self.iva
+        problems = invoice.with_context(lang='en_US')._cr_exoneration_problems()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("full IVA", problems[0], "an authorized line left with the full IVA (copied from an order)")
+        invoice.invoice_line_ids[0].tax_ids = self._exonerated(WINE)
+        self.assertEqual(invoice._cr_exoneration_problems(), [])
+        self.customer.percentage_exoneration = 130
+        self.assertEqual(len(invoice._cr_exoneration_problems()), 1, "said once, not once per line")
+
+    def _refund(self, lines, reversed_entry=None):
+        return self.env['account.move'].new({
+            'move_type': 'out_refund', 'partner_id': self.customer.id, 'fiscal_position_id': self.position.id,
+            'reversed_entry_id': reversed_entry,
+            'invoice_line_ids': [Command.create({'product_id': product.id, 'name': product.name,
+                                                 'tax_ids': [Command.set(taxes.ids)]}) for product, taxes in lines],
+        })
+
+    def test_a_credit_note_keeps_the_exoneration_of_its_invoice(self):
+        """The authorization changed after the invoice (50 % then, 100 % now): the credit note keeps the invoice's."""
+        half = self._exonerated(WINE)
+        invoice = self.env['account.move'].new({
+            'move_type': 'out_invoice', 'partner_id': self.customer.id, 'fiscal_position_id': self.position.id,
+            'invoice_line_ids': [Command.create({'product_id': self.wine.id, 'tax_ids': [Command.set(half.ids)]})],
+        })
+        self.customer.percentage_exoneration = 100
+        self.assertEqual(self._refund([(self.wine, half)], invoice)._cr_exoneration_problems(), [])
+        full = self.iva._cr_exoneration_tax(100, self.position)
+        problems = self._refund([(self.wine, full)], invoice).with_context(lang='en_US')._cr_exoneration_problems()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("the invoice it reverses", problems[0])
+        self.assertTrue(self._refund([(self.delivery, half)], invoice)._cr_exoneration_problems(),
+                        "a CABYS the invoice did not exonerate")
+        for taxes, why in ((self.iva, "the full IVA"), (self.env['account.tax'], "no IVA"),
+                           (half | self.iva, "the full IVA on top of the exoneration")):
+            problems = self._refund([(self.wine, taxes)], invoice).with_context(lang='en_US')._cr_exoneration_problems()
+            self.assertEqual(len(problems), 1, f"{why} where the invoice exonerated it")
+            self.assertIn("must use the same tax", problems[0])
+
+    def test_a_credit_note_of_its_own_follows_the_current_authorization(self):
+        problems = self._refund([(self.delivery, self._exonerated(WINE))]).with_context(
+            lang='en_US')._cr_exoneration_problems()
+        self.assertEqual(len(problems), 1)
+        self.assertIn(DELIVERY, problems[0], "a CABYS the authorization does not cover")
+
+    def _free_trade_zone(self, **vals):
+        """A Free Trade Zone company (authorization type 08) whose activity needs the products of LAPTOP only."""
+        return self.env['res.partner'].create({
+            'name': "Empresa de zona franca de prueba", 'percentage_exoneration': 100,
+            'type_exoneration': self.env.ref('cr_electronic_invoice.AutEx_8').id, 'exoneration_number': 'ZF-0001',
+            'exoneration_issuer': self.env['issuer.ex'].search([], limit=1).id, 'date_issue': '2026-01-15',
+            'exoneration_cabys_codes': LAPTOP, 'exoneration_article': '20', 'exoneration_clause': '1', **vals})
+
+    def test_a_free_trade_zone_exoneration_needs_no_expiration_date(self):
+        free_zone = self._free_trade_zone()
+        self.assertTrue(free_zone.exoneration_free_trade_zone)
+        invoice = self.env['account.move'].new({'move_type': 'out_invoice', 'partner_id': free_zone.id})
+        self.assertEqual(invoice._cr_exoneration_missing_fields(), [])
+        invoice.partner_id = self._free_trade_zone(exoneration_cabys_codes=False)
+        self.assertEqual(invoice.with_context(lang='en_US')._cr_exoneration_missing_fields(),
+                         ["Authorized CABYS Codes"], "it covers only the goods and services of its activity")
+
+    def test_a_free_trade_zone_exoneration_covers_only_its_activity(self):
+        """A company that needs laptops for its activity: the laptop is exonerated, a wine keeps the full IVA."""
+        free_zone = self._free_trade_zone()
+        self.assertEqual(self._exonerated(LAPTOP, free_zone).amount, 0)
+        self.assertEqual(self._exonerated(WINE, free_zone), self.iva)
+
+    def test_a_free_trade_zone_exoneration_is_always_100(self):
+        laptop = self.env['product.product'].create(
+            {'name': "Portátil de prueba", 'cabys_code': LAPTOP, 'taxes_id': [Command.set(self.iva.ids)]})
+        free_zone = self._free_trade_zone()
+        invoice = self.env['account.move'].new({
+            'move_type': 'out_invoice', 'partner_id': free_zone.id, 'fiscal_position_id': self.position.id,
+            'invoice_line_ids': [Command.create({'product_id': laptop.id, 'name': "Portátil",
+                                                 'tax_ids': [Command.set(self._exonerated(LAPTOP, free_zone).ids)]})],
+        })
+        self.assertEqual(invoice._cr_exoneration_problems(), [])
+        free_zone.percentage_exoneration = 50
+        problems = invoice.with_context(lang='en_US')._cr_exoneration_problems()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("always 100", problems[0])
+
+    def test_other_authorizations_still_need_an_expiration_date(self):
+        self.customer.write({
+            'type_exoneration': self.env.ref('cr_electronic_invoice.AutEx_1').id, 'exoneration_number': 'AL-0001',
+            'exoneration_issuer': self.env['issuer.ex'].search([], limit=1).id, 'date_issue': '2026-01-15'})
+        self.assertFalse(self.customer.exoneration_free_trade_zone)
+        invoice = self.env['account.move'].new({'move_type': 'out_invoice', 'partner_id': self.customer.id})
+        self.assertEqual(invoice.with_context(lang='en_US')._cr_exoneration_missing_fields(), ["Expiration Date"])
+
+    def _exonerated_points(self, points):
         """The exonerated tax of `points` of the IVA (13 = all of it, 6.5 = half), made by hand as the accountant does."""
         tax = self.iva.copy({'name': f"IVA exonerado {points}", 'has_exoneration': True, 'tax_root': self.iva.id})
         tax.percentage_exoneration = points
@@ -61,17 +238,6 @@ class TestExoneration(TransactionCase):
 
 
 
-
-
-
-
-    def _free_trade_zone(self, **vals):
-        """A Free Trade Zone company (authorization type 08), exonerated in full."""
-        return self.env['res.partner'].create({
-            'name': "Empresa de zona franca de prueba", 'percentage_exoneration': 13,
-            'type_exoneration': self.env.ref('cr_electronic_invoice.AutEx_8').id, 'exoneration_number': 'ZF-0001',
-            'exoneration_issuer': self.env['issuer.ex'].search([], limit=1).id, 'date_issue': '2026-01-15',
-            'date_expiration': '2027-12-31', 'exoneration_article': '20', 'exoneration_clause': '1', **vals})
 
 
 
@@ -97,7 +263,7 @@ class TestExoneration(TransactionCase):
             'sequence': '00200001010000000008', 'invoice_date': '2026-11-27',
             'invoice_line_ids': [
                 Command.create({'product_id': laptop.id, 'name': "Portátil", 'price_unit': 1000,
-                                'tax_ids': [Command.set(self._exonerated(13).ids)]}),
+                                'tax_ids': [Command.set(self._exonerated_points(13).ids)]}),
                 Command.create({'product_id': self.wine.id, 'name': "Vino", 'price_unit': 100,
                                 'tax_ids': [Command.set(self.iva.ids)]}),
             ],
@@ -131,14 +297,6 @@ class TestExoneration(TransactionCase):
         self.assertFalse(wine_line.xpath('.//*[local-name()="Exoneracion"]'), "the wine carries the full IVA")
         self.assertEqual(float(value(wine_line, 'Tarifa')), 13)
         self.assertEqual(float(value(wine_line, 'ImpuestoNeto')), 13, "the full IVA")
-
-    def test_other_authorizations_still_need_an_expiration_date(self):
-        self.customer.write({
-            'type_exoneration': self.env.ref('cr_electronic_invoice.AutEx_1').id, 'exoneration_number': 'AL-0001',
-            'exoneration_issuer': self.env['issuer.ex'].search([], limit=1).id, 'date_issue': '2026-01-15'})
-        invoice = self.env['account.move'].new({'move_type': 'out_invoice', 'partner_id': self.customer.id})
-        self.assertEqual(invoice.with_context(lang='en_US')._cr_exoneration_missing_fields(), ["Expiration Date"],
-                         "a type 01 cites no article or clause")
 
     def test_types_02_03_and_08_need_the_article_and_clause_of_the_law(self):
         """The XML cites them for these types: without them the document cannot be built."""
@@ -234,7 +392,7 @@ class TestExoneration(TransactionCase):
         laptop = self.env['product.product'].create(
             {'name': "Portátil de prueba", 'cabys_code': LAPTOP, 'taxes_id': [Command.set(self.iva.ids)]})
         free_zone = self._free_trade_zone(exoneration_article='20', exoneration_clause='1')
-        exonerated = self._exonerated(13)
+        exonerated = self._exonerated_points(13)
         mixed = self._summary_of(free_zone, [(laptop, 1000, exonerated), (self.delivery, 500, self.iva)], 1)
         self.assertEqual(mixed, ([('01', '08', 65.0)], 65.0), "only the delivery charges IVA")
         self.assertEqual(self._summary_of(free_zone, [(laptop, 1000, exonerated)], 2), ([], 0.0),
@@ -243,7 +401,7 @@ class TestExoneration(TransactionCase):
             'type_exoneration': self.env.ref('cr_electronic_invoice.AutEx_1').id, 'exoneration_number': 'AL-0001',
             'exoneration_issuer': self.env['issuer.ex'].search([], limit=1).id, 'date_issue': '2026-01-15',
             'date_expiration': '2027-01-15'})
-        half = self._summary_of(self.customer, [(self.wine, 1000, self._exonerated(6.5))], 3)
+        half = self._summary_of(self.customer, [(self.wine, 1000, self._exonerated_points(6.5))], 3)
         self.assertEqual(half, ([('01', '08', 65.0)], 65.0), "half of the 13 % IVA is charged")
 
     def test_the_tax_breakdown_of_a_purchase_invoice(self):
@@ -256,7 +414,7 @@ class TestExoneration(TransactionCase):
             'exoneration_number': 'ZF-0001', 'exoneration_issuer': free_zone.exoneration_issuer.id,
             'date_issue': '2026-01-15', 'exoneration_article': '20', 'exoneration_clause': '1'})
         supplier = self.env['res.partner'].create({'name': "Proveedor de prueba"})
-        full, half = self._exonerated(13), self._exonerated(6.5)
+        full, half = self._exonerated_points(13), self._exonerated_points(6.5)
         self.assertEqual(self._summary_of(supplier, [(laptop, 1000, full), (self.delivery, 500, self.iva)], 4,
                                           'FEC'), ([('01', '08', 65.0)], 65.0), "mixed")
         self.assertEqual(self._summary_of(supplier, [(self.wine, 1000, half)], 5, 'FEC'),
