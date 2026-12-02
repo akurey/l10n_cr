@@ -3,6 +3,7 @@ import logging
 from odoo import models, fields, api, _
 from odoo.exceptions import UserError
 from odoo.addons.cr_electronic_invoice.models import api_facturae
+from odoo.addons.cr_electronic_invoice.models.account_move import REFERENCE_DOCUMENT_CODES
 from xml.sax.saxutils import escape
 import datetime
 import pytz
@@ -208,6 +209,25 @@ class PosOrder(models.Model):
             order.sequence = order.number_electronic[21:41]
 
         return super().action_pos_order_paid()
+
+    def _prepare_invoice_vals(self):
+        return self._cr_refund_reference(super()._prepare_invoice_vals())
+
+    def _cr_refund_reference(self, vals):
+        """Odoo invoices the refund of an invoiced order as a credit note that only links the invoice it reverses
+        (reversed_entry_id): it also needs the reference Hacienda reads (InformacionReferencia), or it is rejected.
+        The order's own reference code when it has one, else 06 «Devolución de mercancía», a return of goods.
+        Only a credit note: Odoo also links the reversed invoice when an exchange (a return and a dearer purchase in
+        one order) comes out positive, but that is invoiced as an out_invoice and stays a plain invoice.
+        Only when the reversed document is one Hacienda can refer to (FE, TE...): a note of a non-electronic
+        document would go out as an NC without InformacionReferencia (the Point of Sale posts with _post, without
+        action_post's «Incomplete reference data» check) and be rejected, so it is left as Odoo makes it."""
+        reversed_move = self.env['account.move'].browse(vals.get('reversed_entry_id'))
+        if (not reversed_move or vals.get('move_type') != 'out_refund'
+                or reversed_move.tipo_documento not in REFERENCE_DOCUMENT_CODES):
+            return vals
+        code = self[:1].reference_code_id or self.env.ref('cr_electronic_invoice.ReferenceCode_6')
+        return {**vals, **reversed_move._cr_reversal_reference_vals(code), 'tipo_documento': 'NC'}
 
     def refund(self):
         """Create a copy of order  for refund order"""
