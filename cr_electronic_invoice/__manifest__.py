@@ -2,7 +2,7 @@
 
 {
     'name': 'Facturación electrónica Costa Rica',
-    'version': '19.0.1.8.0',
+    'version': '19.0.1.8.2',
     'author': 'Odoo CR',
     'license': 'AGPL-3',
     'website': 'https://github.com/odoocr',
@@ -78,4 +78,5 @@
         ],
     },
     'installable': True,
+    'post_init_hook': 'post_init_hook',
 }
