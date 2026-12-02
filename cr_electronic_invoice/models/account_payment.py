@@ -44,13 +44,5 @@ class AccountPayment(models.Model):
         estado_m_h = response_json_consulta_clave.get('ind-estado')
         self.state_tributacion = estado_m_h
         
-        self.fname_xml_respuesta_tributacion = f"AHC_{self.clave}.xml"
-        self.env['ir.attachment'].create({'name': self.fname_xml_respuesta_tributacion,
-                                'type': 'binary',
-                                'datas': response_json_consulta_clave.get('respuesta-xml'),
-                                'res_model': 'account.payment',
-                                'res_id': self.id,
-                                'res_field': 'xml_respuesta_tributacion',
-                                'res_name': self.fname_xml_respuesta_tributacion,
-                                'mimetype': 'text/xml'})
+        api_facturae.store_hacienda_answer(self, response_json_consulta_clave.get('respuesta-xml'), key=self.clave)
         
