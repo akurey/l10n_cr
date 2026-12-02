@@ -383,24 +383,28 @@ def credit_term_days(inv):
     return lines[:1].nb_days or 0
 
 
-def store_hacienda_answer(inv, xml_answer):
-    """Hacienda's answer (AHC) in the invoice's own field, as ONE attachment: a later answer replaces the earlier one,
-    and an answer without its XML (the first, right after sending) stores nothing instead of an empty file that the
-    field would then read."""
-    inv.fname_xml_respuesta_tributacion = 'AHC_' + inv.number_electronic + '.xml'
+def store_hacienda_answer(record, xml_answer, key=None):
+    """Hacienda's answer (AHC) in the record's own field (an invoice, or a REP payment with its `key`), as ONE
+    attachment: a later answer replaces the earlier one, and an answer without its XML (the first, right after
+    sending) stores nothing instead of an empty file that the field would then read. Without an electronic key the
+    file has no name: nothing is stored."""
+    key = key or record.number_electronic
+    if not key:
+        return
+    record.fname_xml_respuesta_tributacion = 'AHC_' + key + '.xml'
     if not xml_answer:
         return
-    attachments = inv.env['ir.attachment'].sudo().search([
-        ('res_model', '=', inv._name), ('res_id', '=', inv.id), ('res_field', '=', 'xml_respuesta_tributacion')],
+    attachments = record.env['ir.attachment'].sudo().search([
+        ('res_model', '=', record._name), ('res_id', '=', record.id), ('res_field', '=', 'xml_respuesta_tributacion')],
         order='id')
-    values = {'name': inv.fname_xml_respuesta_tributacion, 'datas': xml_answer, 'mimetype': 'text/xml',
-              'res_name': inv.fname_xml_respuesta_tributacion}
+    values = {'name': record.fname_xml_respuesta_tributacion, 'datas': xml_answer, 'mimetype': 'text/xml',
+              'res_name': record.fname_xml_respuesta_tributacion}
     if attachments:
         attachments[-1].write(values)
         (attachments - attachments[-1]).unlink()
     else:
-        inv.env['ir.attachment'].sudo().create(dict(
-            values, type='binary', res_model=inv._name, res_id=inv.id, res_field='xml_respuesta_tributacion'))
+        record.env['ir.attachment'].sudo().create(dict(
+            values, type='binary', res_model=record._name, res_id=record.id, res_field='xml_respuesta_tributacion'))
 
 
 def append_transaction_type(sb, tipo_documento, line):

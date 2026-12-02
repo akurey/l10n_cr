@@ -1,8 +1,10 @@
 import base64
+import importlib.util
 from unittest.mock import patch
 
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
+from odoo.tools import file_path
 
 from ..models import api_facturae
 
@@ -71,6 +73,32 @@ class TestCheckHacienda(TransactionCase):
         self.assertEqual(len(self._answers()), 1, "replaced, not added")
         self.invoice.invalidate_recordset()
         self.assertEqual(base64.b64decode(self.invoice.xml_respuesta_tributacion), second)
+
+    def test_a_document_without_electronic_key_stores_no_answer(self):
+        self.invoice.number_electronic = False
+        api_facturae.store_hacienda_answer(self.invoice, base64.b64encode(b'<MensajeHacienda/>'))
+        self.assertFalse(self._answers())
+
+    def test_the_migration_keeps_one_answer_with_content(self):
+        """Empty AHC beside one with content: the empty goes. Several with content: the newest stays. Only empty: kept."""
+        spec = importlib.util.spec_from_file_location(
+            'post_migrate', file_path('cr_electronic_invoice/migrations/19.0.1.8.1/post-migrate.py'))
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        Attachment = self.env['ir.attachment'].sudo()
+        values = {'res_model': 'account.move', 'res_field': 'xml_respuesta_tributacion', 'type': 'binary', 'name': 'AHC.xml'}
+        other = self.invoice.copy()
+        alone = self.invoice.copy()
+        old_empty = Attachment.create({**values, 'res_id': self.invoice.id, 'datas': b''})
+        old_full = Attachment.create({**values, 'res_id': self.invoice.id, 'datas': base64.b64encode(b'<a/>')})
+        new_full = Attachment.create({**values, 'res_id': self.invoice.id, 'datas': base64.b64encode(b'<b/>')})
+        Attachment.create({**values, 'res_id': other.id, 'datas': base64.b64encode(b'<c/>')})
+        only_empty = Attachment.create({**values, 'res_id': alone.id, 'datas': b''})
+        self.env.flush_all()
+        self.assertEqual(migration.clean_empty_answers(self.env.cr), 2)
+        self.env.invalidate_all()
+        self.assertFalse(old_empty.exists() or old_full.exists())
+        self.assertTrue(new_full.exists() and only_empty.exists())
 
     def test_issue_date_is_kept(self):
         self._check_hacienda()
