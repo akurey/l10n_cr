@@ -2,6 +2,7 @@ import importlib.util
 import os
 
 from lxml import etree
+from odoo.modules.module import get_manifest
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 from odoo.tools.safe_eval import safe_eval
@@ -20,8 +21,8 @@ class TestInvoiceFormButtons(TransactionCase):
         arch = self.env['account.move'].get_view(view_type='form')['arch']
         return etree.fromstring(arch).xpath(f"//button[@name='{name}']")
 
-    def _hidden(self, button, move_type, state='posted', display=True, highlight=True):
-        env = {'move_type': move_type, 'tipo_documento': 'FE', 'state': state,
+    def _hidden(self, button, move_type, state='posted', display=True, highlight=True, tipo_documento='FE'):
+        env = {'move_type': move_type, 'tipo_documento': tipo_documento, 'state': state,
                'display_send_button': display, 'highlight_send_button': highlight}
         return bool(safe_eval(button.get('invisible') or 'False', env))
 
@@ -31,6 +32,14 @@ class TestInvoiceFormButtons(TransactionCase):
         self.assertTrue(self._hidden(button, 'in_invoice'))
         for move_type in ('out_invoice', 'out_refund'):
             self.assertFalse(self._hidden(button, move_type), move_type)
+
+    def test_a_posted_fec_can_be_sent_to_the_supplier(self):
+        """The company issues the FEC and the automatic mail skips it: the button is how the supplier gets it."""
+        button = self._buttons('action_invoice_sent')[0]
+        self.assertFalse(self._hidden(button, 'in_invoice', tipo_documento='FEC'))
+        self.assertFalse(self._hidden(button, 'in_refund', tipo_documento='FEC'))
+        self.assertTrue(self._hidden(button, 'in_invoice', state='draft', tipo_documento='FEC'))
+        self.assertTrue(self._hidden(button, 'entry', tipo_documento='FEC'), "a journal entry never")
 
     def test_a_posted_customer_document_has_exactly_one_send_button(self):
         """The core shows its second Send when it is displayable and not highlighted: then ours steps aside, and in
@@ -77,9 +86,7 @@ class TestPartnerPlaceholder(TransactionCase):
         move = self._rfc()
         hooks.post_init_hook(self.env)
         self._assert_cedula(move)
-        manifest = os.path.join(os.path.dirname(os.path.dirname(__file__)), '__manifest__.py')
-        with open(manifest, encoding='utf-8') as source:
-            self.assertIn("'post_init_hook': 'post_init_hook'", source.read())
+        self.assertEqual(get_manifest('cr_electronic_invoice')['post_init_hook'], 'post_init_hook')
 
     def test_the_migration_replaces_rfc_with_cedula(self):
         move = self._rfc()
