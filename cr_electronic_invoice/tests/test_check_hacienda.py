@@ -60,7 +60,7 @@ class TestCheckHacienda(TransactionCase):
             ('res_field', '=', 'xml_respuesta_tributacion')])
 
     def test_the_answer_is_one_attachment_and_never_an_empty_one(self):
-        """QA, 1-dic: the send left an empty AHC and the check added another: the invoice's field read the empty one.
+        """A send left an empty AHC and the check added another: the invoice's field read the empty one.
         An answer without XML stores nothing; every later answer replaces the one before."""
         self._check_hacienda({'ind-estado': 'procesando'})
         self.assertFalse(self._answers(), "no XML yet: nothing stored")
