@@ -43,7 +43,7 @@ class InvoiceLineElectronic(models.Model):
 
     discount_note = fields.Char()
     transaction_type = fields.Selection(
-        TRANSACTION_TYPES, string="Transaction type", default='01', required=True, copy=True,
+        TRANSACTION_TYPES, string="Transaction type", default='01', required=True,
         help="TipoTransaccion of the line in the electronic document (v4.4). 03 is own use of goods, taxed: "
              "13% IVA on the product's cost.")
     total_tax = fields.Float()
@@ -76,13 +76,19 @@ class InvoiceLineElectronic(models.Model):
 
     @api.depends('transaction_type')
     def _compute_price_unit(self):
+        """Changing the transaction type of a line computes its price again, so a price typed by hand is replaced:
+        by the cost for own use of goods, taxed (03), by the usual price for any other type."""
         super()._compute_price_unit()
-        # Own use of goods, taxed (03): the base of the IVA is the cost, never the list price.
-        for line in self.filtered(lambda ln: ln.transaction_type == '03' and ln.product_id
+        # Own use of goods, taxed (03): the base of the IVA is the cost, never the list price. The cost is the one of
+        # the invoice's company, in the currency of the invoice.
+        for line in self.filtered(lambda ln: ln.transaction_type == '03' and ln.product_id and not ln.is_imported
                                   and ln.move_id.is_sale_document(include_receipts=True)
                                   and ln.display_type not in ('line_section', 'line_subsection', 'line_note')):
-            line.price_unit = line.product_id.uom_id._compute_price(line.product_id.standard_price,
-                                                                    line.product_uom_id or line.product_id.uom_id)
+            move = line.move_id
+            product = line.product_id.with_company(move.company_id)
+            cost = product.uom_id._compute_price(product.standard_price, line.product_uom_id or product.uom_id)
+            line.price_unit = move.company_id.currency_id._convert(
+                cost, move.currency_id, move.company_id, move.invoice_date or move.date or fields.Date.context_today(line))
         for line in self.filtered(lambda l: l.product_id and l.move_id.is_sale_document(include_receipts=True)
                                   and l.move_id.show_exoneration and not l.is_imported
                                   and l.transaction_type != '03'

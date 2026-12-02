@@ -1,8 +1,8 @@
 import os
-import re
+from unittest.mock import patch
 
 from lxml import etree
-
+from odoo import Command, fields
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 
@@ -51,10 +51,59 @@ class TestTransactionType(TransactionCase):
         api_facturae.append_transaction_type(sb, 'TE', {'tipoTransaccion': '03'})
         self.assertEqual(str(sb), '')
 
-    def test_the_generator_places_it_between_unit_and_detail(self):
-        source = open(os.path.join(os.path.dirname(os.path.dirname(__file__)), 'models', 'api_facturae.py')).read()
-        self.assertTrue(re.search(r"UnidadMedida>'\)\n\s+append_transaction_type\(sb, inv\.tipo_documento, v\)\n"
-                                  r"\s+sb\.append\('<Detalle>", source))
+    def _line_xml(self, transaction_type, document='FE'):
+        """The children of the <LineaDetalle> of the XML built for an invoice of the customer with one line of this
+        type; signing and sending are intercepted."""
+        cr = self.env.ref('base.cr')
+        company = self.env.company
+        group = self.env['account.tax.group'].create(
+            {'name': "IVA de prueba", 'company_id': company.id, 'country_id': cr.id})
+        iva = self.env['account.tax'].create({
+            'name': "IVA de prueba", 'amount': 13, 'type_tax_use': 'sale', 'tax_code': '01', 'iva_tax_code': '08',
+            'tax_group_id': group.id, 'company_id': company.id, 'country_id': cr.id})
+        juridica = self.env['identification.type'].search([('code', '=', '02')], limit=1)
+        district = self.env['res.country.district'].search([], limit=1)
+        address = {'district_id': district.id, 'county_id': district.county_id.id,
+                   'state_id': district.county_id.state_id.id, 'identification_id': juridica.id}
+        company.write({
+            'account_fiscal_country_id': cr.id, 'frm_ws_ambiente': 'api-stag',
+            'date_expiration_sign': fields.Datetime.add(fields.Datetime.now(), days=365),
+            'vat': '3101000001', 'email': 'fe@example.com', 'street': "Calle 1",
+            'activity_id': self.env['economic.activity'].search([], limit=1).id, **address})
+        customer = self.env['res.partner'].create({
+            'name': "Cliente de XML de prueba", 'vat': '3101000099', 'email': 'cliente@example.com',
+            'street': "Calle 2", **address})
+        product = self.env['product.product'].create({
+            'name': "Vino de XML", 'type': 'consu', 'cabys_code': '2421200000100', 'list_price': 10000.0,
+            'standard_price': 4000.0, 'taxes_id': [Command.set(iva.ids)]})
+        invoice = self.env['account.move'].create({
+            'move_type': 'out_invoice', 'partner_id': customer.id, 'tipo_documento': document,
+            'number_electronic': '50628112600310112345600200001010000000009100000009',
+            'sequence': '00200001010000000009', 'invoice_date': '2026-11-28',
+            'invoice_line_ids': [Command.create({
+                'product_id': product.id, 'name': product.name, 'quantity': 1, 'tax_ids': [Command.set(iva.ids)],
+                'transaction_type': transaction_type})]})
+        signed = []
+
+        def sign(cert, password, xml):
+            signed.append(xml)
+            return xml.encode()
+
+        with patch.object(api_facturae, 'sign_xml', side_effect=sign), \
+                patch.object(api_facturae, 'get_token_hacienda',
+                             side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
+            invoice.generate_and_send_invoice()
+        self.assertEqual(len(signed), 1, invoice.einvoice_error_detail)
+        line = etree.fromstring(signed[0].encode()).xpath('//*[local-name()="LineaDetalle"]')[0]
+        return [node.xpath('local-name()') for node in line.iterchildren()], \
+            {node.xpath('local-name()'): node.text for node in line.iterchildren()}
+
+    def test_the_generated_xml_places_it_right_after_the_unit(self):
+        names, values = self._line_xml('03')
+        self.assertEqual(values['TipoTransaccion'], '03')
+        self.assertEqual(names[names.index('UnidadMedida') + 1], 'TipoTransaccion')
+        self.assertLess(names.index('TipoTransaccion'), names.index('PrecioUnitario'))
+        self.assertEqual(float(values['PrecioUnitario']), 4000.0, "own use is priced at cost in the XML too")
 
     def test_own_use_taxed_is_priced_at_cost(self):
         """03: the price of the line is the product's cost, not its list price, and it stays so."""
@@ -66,3 +115,35 @@ class TestTransactionType(TransactionCase):
 
     def test_a_regular_sale_keeps_the_list_price(self):
         self.assertEqual(self._invoice().invoice_line_ids.price_unit, 10000.0)
+
+    def test_own_use_cost_is_converted_to_the_currency_of_the_invoice(self):
+        """The cost is in the company's currency: in an invoice in another currency the price is the converted cost."""
+        company = self.env.company
+        other = self.env['res.currency'].with_context(active_test=False).search(
+            [('id', '!=', company.currency_id.id)], limit=1)
+        other.active = True
+        self.env['res.currency.rate'].create({
+            'currency_id': other.id, 'company_id': company.id, 'name': '2026-01-01', 'rate': 2.0})
+        invoice = self._invoice('03')
+        invoice.currency_id = other
+        invoice.invoice_date = '2026-11-28'
+        line = invoice.invoice_line_ids
+        line.transaction_type = '01'
+        line.transaction_type = '03'
+        self.assertAlmostEqual(line.price_unit, 8000.0, 2, "4000 of cost in the company's currency, rate 2")
+
+    def test_changing_the_type_computes_the_price_again(self):
+        line = self._invoice().invoice_line_ids
+        line.price_unit = 1234.0
+        line.transaction_type = '03'
+        self.assertEqual(line.price_unit, 4000.0)
+        line.transaction_type = '01'
+        self.assertEqual(line.price_unit, 10000.0, "a price typed by hand does not survive a change of type")
+
+    def test_the_labels_and_the_help_are_translated(self):
+        """The .po entries need their model reference, or Odoo drops them silently."""
+        self.env['res.lang']._activate_lang('es_CR')
+        info = self.env['account.move.line'].with_context(lang='es_CR').fields_get(['transaction_type'])['transaction_type']
+        self.assertEqual(dict(info['selection'])['03'], "Mercancía de autoconsumo gravado")
+        self.assertEqual(dict(info['selection'])['13'], "Sin contraprestación a terceros")
+        self.assertTrue(info['help'].startswith("TipoTransaccion de la línea"))
