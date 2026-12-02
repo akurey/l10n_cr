@@ -18,3 +18,4 @@ from . import test_exoneration
 from . import test_tax_noupdate
 from . import test_send_errors
 from . import test_summary_totals
+from . import test_ui_texts
