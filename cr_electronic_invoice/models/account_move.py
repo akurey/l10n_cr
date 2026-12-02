@@ -1248,6 +1248,14 @@ class AccountInvoiceElectronic(models.Model):
                         tipo_documento_referencia = '99'
                         inv.reference_document_other = inv.reference_document_other or FEC_REFERENCE_DOCUMENT_OTHER
                         numero_documento_referencia = (inv.ref or '').strip()[:50]
+                        if not numero_documento_referencia:
+                            # Hacienda rejects the FEC without the number (-131 "Numero" is mandatory, and the XSD,
+                            # which marks it optional, is not what it enforces); the number is the supplier's own,
+                            # so it is asked for and not made up.
+                            raise UserError(_(
+                                'The purchase electronic invoice (FEC) refers to the supplier\'s own document: fill '
+                                'the "Bill Reference" field with its number before issuing it. Hacienda rejects the '
+                                'document without it.'))
                         invoice_date = inv.invoice_date or fields.Date.context_today(inv)
                         fecha_emision_referencia = invoice_date.strftime("%Y-%m-%d") + "T12:00:00-06:00"
                         codigo_referencia = reference_code.code
