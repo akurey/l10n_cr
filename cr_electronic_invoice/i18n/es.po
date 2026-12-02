@@ -3979,3 +3979,8 @@ msgid ""
 msgstr ""
 "Una exoneración de Zona Franca (tipo de autorización 08) siempre es del 100 "
 "%: ponga en 100 el porcentaje de exoneración del IVA del cliente."
+
+#. module: cr_electronic_invoice
+#: model_terms:ir.ui.view,arch_db:account.view_move_form
+msgid "Search a name or Tax ID..."
+msgstr "Buscar nombre o cédula..."
