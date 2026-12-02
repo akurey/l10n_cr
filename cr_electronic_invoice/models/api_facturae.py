@@ -385,23 +385,30 @@ def credit_term_days(inv):
 
 def store_hacienda_answer(record, xml_answer, key=None):
     """Hacienda's answer (AHC) in the record's own field (an invoice, or a REP payment with its `key`), as ONE
-    attachment: a later answer replaces the earlier one, and an answer without its XML (the first, right after
-    sending) stores nothing instead of an empty file that the field would then read. Without an electronic key the
-    file has no name: nothing is stored."""
-    key = key or record.number_electronic
+    attachment per electronic key: a later answer to the same key replaces the earlier one, and an answer without its XML
+    (the first, right after sending) stores nothing instead of an empty file that the field would then read. The answer
+    to ANOTHER key (a rejected FEC sent again with a new key) is never deleted: it leaves the field, so the field reads
+    the new one, and stays as an attachment of the document. Without an electronic key the file has no name: nothing is
+    stored."""
+    key = key if key is not None else getattr(record, 'number_electronic', False)
     if not key:
         return
-    record.fname_xml_respuesta_tributacion = 'AHC_' + key + '.xml'
-    if not xml_answer:
-        return
-    attachments = record.env['ir.attachment'].sudo().search([
+    record.fname_xml_respuesta_tributacion = fname = 'AHC_' + key + '.xml'
+    current = record.env['ir.attachment'].sudo().search([
         ('res_model', '=', record._name), ('res_id', '=', record.id), ('res_field', '=', 'xml_respuesta_tributacion')],
         order='id')
-    values = {'name': record.fname_xml_respuesta_tributacion, 'datas': xml_answer, 'mimetype': 'text/xml',
-              'res_name': record.fname_xml_respuesta_tributacion}
-    if attachments:
-        attachments[-1].write(values)
-        (attachments - attachments[-1]).unlink()
+    empty = current.filtered(lambda att: not att.file_size)
+    same_key = (current - empty).filtered(lambda att: att.name == fname)
+    # Sent again with a new key: the answer to the old key leaves the field at once, even while the new answer has
+    # no XML yet, so the field never shows it as the new one.
+    (current - empty - same_key).write({'res_field': False})
+    empty.unlink()
+    if not xml_answer:
+        return
+    values = {'name': fname, 'datas': xml_answer, 'mimetype': 'text/xml', 'res_name': fname}
+    if same_key:
+        same_key[-1].write(values)
+        (same_key - same_key[-1]).unlink()
     else:
         record.env['ir.attachment'].sudo().create(dict(
             values, type='binary', res_model=record._name, res_id=record.id, res_field='xml_respuesta_tributacion'))
