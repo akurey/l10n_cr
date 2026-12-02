@@ -223,6 +223,10 @@ class TestExoneration(TransactionCase):
 
     def test_types_02_03_and_08_need_the_article_and_clause_of_the_law(self):
         """The XML cites them for these types: without them the document cannot be built."""
+        # A clean database has no Spanish terms of this module yet: activating the language does not load them.
+        self.env['res.lang']._activate_lang('es_CR')
+        self.env['ir.module.module'].search([('name', '=', 'cr_electronic_invoice')])._update_translations(
+            'es_CR', overwrite=True)
         for xmlid in ('AutEx_2', 'AutEx_3', 'AutEx_8'):
             customer = self._free_trade_zone(
                 type_exoneration=self.env.ref(f'cr_electronic_invoice.{xmlid}').id, date_expiration='2027-12-31',
