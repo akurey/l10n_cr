@@ -1,8 +1,10 @@
 import base64
+import importlib.util
 from unittest.mock import patch
 
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
+from odoo.tools import file_path
 
 from ..models import api_facturae
 
@@ -53,6 +55,79 @@ class TestCheckHacienda(TransactionCase):
         sent = self._check_hacienda()
         self.assertEqual(self.invoice.state_tributacion, 'aceptado')
         self.assertEqual(sent, [['AHC_' + CLAVE + '.xml', 'FE_' + CLAVE + '.xml']])
+
+    def _answers(self):
+        return self.env['ir.attachment'].search([
+            ('res_model', '=', 'account.move'), ('res_id', '=', self.invoice.id),
+            ('res_field', '=', 'xml_respuesta_tributacion')])
+
+    def test_the_answer_is_one_attachment_and_never_an_empty_one(self):
+        """A send left an empty AHC and the check added another: the invoice's field read the empty one.
+        An answer without XML stores nothing; every later answer replaces the one before."""
+        self._check_hacienda({'ind-estado': 'procesando'})
+        self.assertFalse(self._answers(), "no XML yet: nothing stored")
+        self._check_hacienda()
+        self.assertEqual(len(self._answers()), 1)
+        second = b'<MensajeHacienda>2</MensajeHacienda>'
+        self._check_hacienda({'ind-estado': 'aceptado', 'respuesta-xml': base64.b64encode(second)})
+        self.assertEqual(len(self._answers()), 1, "replaced, not added")
+        self.invoice.invalidate_recordset()
+        self.assertEqual(base64.b64decode(self.invoice.xml_respuesta_tributacion), second)
+
+    def test_the_answer_of_another_key_is_kept_when_the_document_is_sent_again(self):
+        """A rejected FEC sent again has a new key: the field reads the new answer and the rejection is not lost."""
+        first = b'<MensajeHacienda>rechazado</MensajeHacienda>'
+        self._check_hacienda({'ind-estado': 'rechazado', 'respuesta-xml': base64.b64encode(first)})
+        rejected = self._answers()
+        self.assertEqual(len(rejected), 1)
+        self.invoice.number_electronic = self.invoice.number_electronic[:-1] + '9'
+        self._check_hacienda({'ind-estado': 'procesando'})
+        self.invoice.invalidate_recordset()
+        self.assertFalse(self.invoice.xml_respuesta_tributacion, "no answer yet for the new key: the old one is not shown")
+        second = b'<MensajeHacienda>aceptado</MensajeHacienda>'
+        self._check_hacienda({'ind-estado': 'aceptado', 'respuesta-xml': base64.b64encode(second)})
+        self.assertEqual(len(self._answers()), 1)
+        self.invoice.invalidate_recordset()
+        self.assertEqual(base64.b64decode(self.invoice.xml_respuesta_tributacion), second)
+        self.assertTrue(rejected.exists())
+        self.assertEqual(base64.b64decode(rejected.datas), first, "the rejected key's answer is still there")
+        self.assertFalse(rejected.res_field)
+
+    def test_a_payment_with_an_empty_key_stores_nothing_and_does_not_fail(self):
+        payment = self.env['account.payment'].new({})
+        api_facturae.store_hacienda_answer(payment, base64.b64encode(b'<MensajeHacienda/>'), key='')
+
+    def test_a_document_without_electronic_key_stores_no_answer(self):
+        self.invoice.number_electronic = False
+        api_facturae.store_hacienda_answer(self.invoice, base64.b64encode(b'<MensajeHacienda/>'))
+        self.assertFalse(self._answers())
+
+    def test_the_migration_keeps_one_answer_with_content(self):
+        """Empty AHC beside one with content: the empty goes. Several with content and the same key: the newest stays.
+        Another key's answer is never deleted, only detached from the field. Only empty: kept."""
+        spec = importlib.util.spec_from_file_location(
+            'post_migrate', file_path('cr_electronic_invoice/migrations/19.0.1.8.1/post-migrate.py'))
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        Attachment = self.env['ir.attachment'].sudo()
+        values = {'res_model': 'account.move', 'res_field': 'xml_respuesta_tributacion', 'type': 'binary', 'name': 'AHC_1.xml'}
+        other = self.invoice.copy()
+        alone = self.invoice.copy()
+        old_empty = Attachment.create({**values, 'res_id': self.invoice.id, 'datas': b''})
+        old_full = Attachment.create({**values, 'res_id': self.invoice.id, 'datas': base64.b64encode(b'<a/>')})
+        other_key = Attachment.create({**values, 'name': 'AHC_0.xml', 'res_id': self.invoice.id,
+                                       'datas': base64.b64encode(b'<rejected/>')})
+        new_full = Attachment.create({**values, 'res_id': self.invoice.id, 'datas': base64.b64encode(b'<b/>')})
+        Attachment.create({**values, 'res_id': other.id, 'datas': base64.b64encode(b'<c/>')})
+        only_empty = Attachment.create({**values, 'res_id': alone.id, 'datas': b''})
+        self.env.flush_all()
+        self.assertEqual(migration.clean_empty_answers(self.env.cr), (2, 1))
+        self.env.invalidate_all()
+        self.assertFalse(old_empty.exists() or old_full.exists())
+        self.assertTrue(new_full.exists() and only_empty.exists())
+        self.assertTrue(other_key.exists(), "the answer of another key is not deleted")
+        self.assertFalse(other_key.res_field, "it only leaves the field")
+        self.assertEqual(base64.b64decode(other_key.datas), b'<rejected/>')
 
     def test_issue_date_is_kept(self):
         self._check_hacienda()
