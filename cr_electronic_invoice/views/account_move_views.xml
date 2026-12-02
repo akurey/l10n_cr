@@ -45,7 +45,7 @@
             </xpath>
 
             <xpath expr="//button[@name='button_draft']" position="after">
-                <button name="action_send_mrs_to_hacienda" type="object" string="Send Receiver Message" invisible="move_type not in ('in_invoice', 'in_refund', 'entry') or tipo_documento == 'FEC'"/>
+                <button name="action_send_mrs_to_hacienda" type="object" string="Send Receiver Message" invisible="move_type not in ('in_invoice', 'in_refund') or tipo_documento == 'FEC'"/>
                 <button name="action_create_fec" type="object" string="Send FEC" invisible="tipo_documento != 'FEC' or state_tributacion not in (False, 'rechazado', 'error')"/>
                 <button name="create_partner_from_xml" class="oe_highlight" type="object" string="Create Provider" invisible="move_type in ('entry', 'out_invoice', 'out_refund') or partner_id != False or xml_supplier_approval == False"/>
             </xpath>
@@ -119,8 +119,12 @@
                 <field name="tariff_head" column_invisible="parent.frm_ws_ambiente == 'disabled'"/>
             </xpath>
 
-            <xpath expr="//button[@name='action_invoice_sent']" position="attributes">
-                <attribute name="invisible">False</attribute>
+            <!-- Send only on the posted invoices and credit or debit notes to customers and on the FEC (the company issues
+                 it, so this is how the supplier gets it), never on a journal entry or a draft. The core has two Send
+                 buttons (highlighted or not); this first one stands in for the other when the core would show none, so a
+                 posted document always has exactly one. -->
+            <xpath expr="(//button[@name='action_invoice_sent'])[1]" position="attributes">
+                <attribute name="invisible">(move_type not in ('out_invoice', 'out_refund') and (move_type not in ('in_invoice', 'in_refund') or tipo_documento != 'FEC')) or state != 'posted' or (display_send_button and not highlight_send_button)</attribute>
             </xpath>
 
             <xpath expr="(//field[@name='tax_totals'])" position="after">
