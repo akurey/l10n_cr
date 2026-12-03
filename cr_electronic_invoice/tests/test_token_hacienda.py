@@ -35,8 +35,12 @@ class TestTokenHacienda(TransactionCase):
 
     def setUp(self):
         super().setUp()
-        # Module-level cache: start from no token for this company.
-        api_facturae.last_tokens.pop(self.env.company.id, None)
+        # Module-level cache, keyed by (company, environment, credentials): clear every one
+        # of the parallel dicts so a cached token from another test can't leak in here.
+        api_facturae.last_tokens.clear()
+        api_facturae.last_tokens_time.clear()
+        api_facturae.last_tokens_expire.clear()
+        api_facturae.last_tokens_refresh.clear()
         # A database whose company has no sales journal yet cannot even build a new invoice.
         self.env['account.journal'].create({'name': 'Ventas token', 'type': 'sale', 'code': 'TTKN'})
         self.invoice = self.env['account.move'].new({'move_type': 'out_invoice'})
@@ -49,6 +53,61 @@ class TestTokenHacienda(TransactionCase):
         token = self._token(FakeResponse(200, {'access_token': 'abc', 'expires_in': 300,
                                                'refresh_expires_in': 600}))
         self.assertEqual(token, 'abc')
+
+    def test_token_is_cached(self):
+        """Regression test: the freshly fetched token must be cached (not the stale value that
+        was in `last_tokens` before the call), otherwise every call re-authenticates against
+        Hacienda's IdP instead of reusing the token for its ~5 minute validity window."""
+        response = FakeResponse(200, {'access_token': 'abc', 'expires_in': 300,
+                                      'refresh_expires_in': 600})
+        with patch.object(api_facturae.requests, 'request', return_value=response) as mock_request:
+            first = api_facturae.get_token_hacienda(self.invoice, 'api-prod')
+            second = api_facturae.get_token_hacienda(self.invoice, 'api-prod')
+        self.assertEqual(first, 'abc')
+        self.assertEqual(second, 'abc')
+        mock_request.assert_called_once()
+
+    def test_token_is_not_reused_across_environments(self):
+        """Regression test: switching the company's Hacienda environment (staging <-> production)
+        must not reuse a token cached for the other environment, otherwise a user who just
+        switched to Producción (or just fixed their credentials) could see "Conexión correcta"
+        and have documents sent to the production endpoint using what is actually a stale
+        staging token (or vice versa)."""
+        response = FakeResponse(200, {'access_token': 'abc', 'expires_in': 300,
+                                      'refresh_expires_in': 600})
+        with patch.object(api_facturae.requests, 'request', return_value=response) as mock_request:
+            first = api_facturae.get_token_hacienda(self.invoice, 'api-prod')
+            second = api_facturae.get_token_hacienda(self.invoice, 'api-stag')
+        self.assertEqual(first, 'abc')
+        self.assertEqual(second, 'abc')
+        self.assertEqual(mock_request.call_count, 2)
+
+    def test_token_is_not_reused_across_credentials(self):
+        """Same regression as above, but for the case the user corrects a wrong username/password
+        under the same environment: the old token (obtained with the old credentials) must not
+        be reused."""
+        response = FakeResponse(200, {'access_token': 'abc', 'expires_in': 300,
+                                      'refresh_expires_in': 600})
+        with patch.object(api_facturae.requests, 'request', return_value=response) as mock_request:
+            first = api_facturae.get_token_hacienda(self.invoice, 'api-prod')
+            self.invoice.company_id.frm_ws_identificador = 'otro-usuario@stag.comprobanteselectronicos.go.cr'
+            second = api_facturae.get_token_hacienda(self.invoice, 'api-prod')
+        self.assertEqual(first, 'abc')
+        self.assertEqual(second, 'abc')
+        self.assertEqual(mock_request.call_count, 2)
+
+    def test_missing_expires_in_does_not_crash_next_call(self):
+        """Regression test: an IdP answer missing `expires_in` must not cache None as the
+        expiry, otherwise the next call's freshness check (`token_expire - 10`) raises
+        TypeError instead of simply treating the token as not fresh."""
+        response = FakeResponse(200, {'access_token': 'abc'})
+        with patch.object(api_facturae.requests, 'request', return_value=response) as mock_request:
+            first = api_facturae.get_token_hacienda(self.invoice, 'api-prod')
+            second = api_facturae.get_token_hacienda(self.invoice, 'api-prod')
+        self.assertEqual(first, 'abc')
+        self.assertEqual(second, 'abc')
+        # No cached expiry ever looks fresh, so the IdP is hit again.
+        self.assertEqual(mock_request.call_count, 2)
 
     @mute_logger('odoo.addons.cr_electronic_invoice.models.api_facturae')  # "token_hacienda failed", on purpose
     def test_rejected_credentials(self):
@@ -78,7 +137,6 @@ class TestTokenHacienda(TransactionCase):
             'signature': base64.b64encode(pkcs12.serialize_key_and_certificates(
                 b'prueba', key, cert, None, serialization.BestAvailableEncryption(b'1234'))),
         })
-        api_facturae.last_tokens.pop(company.id, None)
         response = FakeResponse(200, {'access_token': 'abc', 'expires_in': 300, 'refresh_expires_in': 600})
         with patch.object(api_facturae.requests, 'request', return_value=response):
             company.test_get_token()
