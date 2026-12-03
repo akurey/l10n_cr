@@ -199,9 +199,17 @@ def get_token_hacienda(inv, tipo_ambiente):
     global last_tokens_expire
     global last_tokens_refresh
 
-    token = last_tokens.get(inv.company_id.id, False)
-    token_time = last_tokens_time.get(inv.company_id.id, False)
-    token_expire = last_tokens_expire.get(inv.company_id.id, 0)
+    # Compound key: besides the company, the environment (staging/production)
+    # and the credentials used must be part of the cache key. Otherwise a
+    # token obtained under one environment/credentials would be reused after
+    # the user switches environment or fixes the username/password, sending
+    # documents with a token that doesn't match where they're being sent.
+    key = (inv.company_id.id, tipo_ambiente, inv.company_id.frm_ws_identificador,
+           inv.company_id.frm_ws_password)
+
+    token = last_tokens.get(key, False)
+    token_time = last_tokens_time.get(key, False)
+    token_expire = last_tokens_expire.get(key, 0)
     current_time = time.time()
 
     if token and (current_time - token_time < token_expire - 10):
@@ -234,10 +242,14 @@ def get_token_hacienda(inv, tipo_ambiente):
                                             response.status_code))
             if 200 <= response.status_code <= 299:
                 token_hacienda = response_json.get('access_token')
-                last_tokens[inv.company_id.id] = token_hacienda
-                last_tokens_time[inv.company_id.id] = time.time()
-                last_tokens_expire[inv.company_id.id] = response_json.get('expires_in')
-                last_tokens_refresh[inv.company_id.id] = response_json.get('refresh_expires_in')
+                last_tokens[key] = token_hacienda
+                last_tokens_time[key] = time.time()
+                # A missing expires_in must not cache None: that would blow up the
+                # "current_time - token_time < token_expire - 10" check above on the
+                # next call (None - 10 raises TypeError). Default to 0 so a token
+                # without a reported expiry is simply never considered fresh.
+                last_tokens_expire[key] = response_json.get('expires_in') or 0
+                last_tokens_refresh[key] = response_json.get('refresh_expires_in')
             else:
                 _logger.error('FECR - token_hacienda failed.  error: %s' % (response.status_code))
                 # This used to fall through to "return token_hacienda" unassigned
