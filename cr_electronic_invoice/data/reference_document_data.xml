@@ -53,12 +53,12 @@
     <record id="cr_electronic_invoice.ReferenceDocument_9" model="reference.document">
         <field name="code">09</field>
         <field name="name">Devolución mercadería</field>
-        <field name="active">true</field>
+        <field name="active">false</field>
     </record>
 
     <record id="cr_electronic_invoice.ReferenceDocument_10" model="reference.document">
         <field name="code">10</field>
-        <field name="name">Sustituye factura rechazada por el Ministerio de Hacienda</field>
+        <field name="name">Comprobante electrónico rechazado por el Ministerio de Hacienda</field>
         <field name="active">true</field>
     </record>
 
@@ -82,7 +82,7 @@
 
     <record id="cr_electronic_invoice.ReferenceDocument_14" model="reference.document">
         <field name="code">14</field>
-        <field name="name">Comprobante aportado por contribuyente del Regimen Simplificado</field>
+        <field name="name">Comprobante aportado por contribuyente de Régimen Especial</field>
         <field name="active">true</field>
     </record>
 

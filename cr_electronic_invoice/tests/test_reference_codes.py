@@ -28,6 +28,20 @@ class TestReferenceCodes(TransactionCase):
         self.assertEqual(documents['19'], 'Factura Electrónica de Exportación')
         self.assertEqual(documents['20'], 'Recibo Electrónico de Pago')
 
+    def test_nota_10_v44_bitacora_updates(self):
+        """Anexos v4.4 (vigente desde 01/09/2025), bitácora ítems 137-139: código 09
+        inhabilitado para comprobantes nuevos (se conserva para los ya emitidos) y
+        los nombres de los códigos 10 y 14 se actualizan."""
+        Document = self.env['reference.document']
+        code_09 = Document.with_context(active_test=False).search([('code', '=', '09')], limit=1)
+        self.assertTrue(code_09)
+        self.assertFalse(code_09.active)
+        self.assertNotIn('09', Document.search([]).mapped('code'))
+
+        documents = self._names('reference.document')
+        self.assertEqual(documents['10'], 'Comprobante electrónico rechazado por el Ministerio de Hacienda')
+        self.assertEqual(documents['14'], 'Comprobante aportado por contribuyente de Régimen Especial')
+
     def test_payment_code_not_offered_on_notes(self):
         """Code 17 is exclusive to the Recibo Electrónico de Pago, which is generated."""
         for model in ('account.move', 'account.move.reversal'):
