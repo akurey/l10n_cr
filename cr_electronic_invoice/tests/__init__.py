@@ -16,6 +16,7 @@ from . import test_registro_fiscal_8707
 from . import test_check_hacienda
 from . import test_exoneration
 from . import test_tax_noupdate
+from . import test_tax_group_country
 from . import test_send_errors
 from . import test_transaction_type
 from . import test_summary_totals
