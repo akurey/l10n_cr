@@ -1275,7 +1275,11 @@ class AccountInvoiceElectronic(models.Model):
                     if currency.name == self.company_id.currency_id.name:
                         currency_rate = 1
                     else:
-                        currency_rate = round(1.0 / currency.rate, 5)
+                        # Use the rate actually posted on this document (editable by the user, e.g. to correct
+                        # it on a NC) instead of today's generic currency-table rate; fall back to the latter
+                        # only for old records where invoice_currency_rate wasn't backfilled.
+                        currency_rate = round(1.0 / inv.invoice_currency_rate, 5) if inv.invoice_currency_rate \
+                            else round(1.0 / currency.rate, 5)
 
                     # Generamos las líneas de la factura
                     lines = dict([])
