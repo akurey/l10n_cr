@@ -1,3 +1,4 @@
+import base64
 from unittest.mock import patch
 
 from lxml import etree
@@ -8,6 +9,7 @@ from odoo.tests.common import TransactionCase
 
 from ..models import api_facturae
 from ..models.account_move import EXONERATION_FISCAL_POSITION
+from .test_reference_xsd import reference_schema
 
 WINE = '2421200000100'  # CABYS: wine of fresh grapes
 DELIVERY = '6803000000000'  # CABYS: local delivery services
@@ -327,7 +329,7 @@ class TestExoneration(TransactionCase):
         self.assertEqual(gen_xml.call_count, 1)
         self.assertEqual(gen_xml.call_args.args[0], complete, "the next document of the batch is still built")
 
-    def _summary_of(self, partner, lines, number, document='FE'):
+    def _summary_of(self, partner, lines, number, document='FE', vendor_ref=True, rejected=False):
         """The TotalDesgloseImpuesto elements and the TotalImpuesto of the XML built for a document (FE, FEE or
         FEC, where the partner is the supplier that issues it) with these (product, price, taxes) lines; signing
         and sending are intercepted."""
@@ -349,6 +351,10 @@ class TestExoneration(TransactionCase):
             'tipo_documento': document,
             'number_electronic': '5062711260031011234560020000101000000000%d100000008' % number,
             'sequence': '0020000101000000000%d' % number, 'invoice_date': '2026-11-27',
+            # the FEC refers to the supplier's own document, so it needs the number of it
+            'ref': f'PROV-{number}' if document == 'FEC' and vendor_ref else False,
+            # a document Hacienda already rejected, with the XML it was sent with
+            **({'state_tributacion': 'rechazado', 'xml_comprobante': base64.b64encode(b'<old/>')} if rejected else {}),
             'invoice_line_ids': [Command.create({'product_id': product.id, 'name': product.name,
                                                  'price_unit': price, 'tax_ids': [Command.set(taxes.ids)]})
                                  for product, price, taxes in lines],
@@ -363,7 +369,12 @@ class TestExoneration(TransactionCase):
                 patch.object(api_facturae, 'get_token_hacienda',
                              side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
             invoice.generate_and_send_invoice()
+        if not vendor_ref:
+            # the document is refused before it is signed: the caller reads the error left on the invoice
+            self.refused_invoice = invoice
+            return None
         self.assertEqual(len(signed), 1, repr(invoice.einvoice_error_detail))
+        self.signed_xml = signed[0]
         summary = etree.fromstring(signed[0].encode()).xpath('//*[local-name()="ResumenFactura"]')[0]
 
         def value(node, name):
@@ -407,6 +418,45 @@ class TestExoneration(TransactionCase):
         self.assertEqual(self._summary_of(supplier, [(self.wine, 1000, half)], 5, 'FEC'),
                          ([('01', '08', 65.0)], 65.0), "partial")
         self.assertEqual(self._summary_of(supplier, [(laptop, 1000, full)], 6, 'FEC'), ([], 0.0), "complete")
+
+    def test_an_fec_carries_the_reference_the_schema_requires(self):
+        """EINV-15: the v4.4 schema of the FEC requires <InformacionReferencia> (Hacienda rejected the FEC without it).
+        With no reference chosen by the user, the FEC refers to the supplier's document: type 99 described in
+        TipoDocRefOTRO, code 04, the invoice date and the number of the supplier's bill (Hacienda needs <Numero>)."""
+        supplier = self.env['res.partner'].create({'name': "Proveedor de prueba"})
+        self._summary_of(supplier, [(self.wine, 1000, self.iva)], 8, 'FEC')
+        references = etree.fromstring(self.signed_xml.encode()).xpath('//*[local-name()="InformacionReferencia"]')
+        self.assertEqual(len(references), 1, "exactly one reference, before the signature")
+        reference = references[0]
+        self.assertEqual([etree.QName(node).localname for node in reference],
+                         ['TipoDocIR', 'TipoDocRefOTRO', 'Numero', 'FechaEmisionIR', 'Codigo', 'Razon'])
+        self.assertEqual(reference.xpath('string(*[local-name()="TipoDocIR"])'), '99')
+        self.assertEqual(reference.xpath('string(*[local-name()="TipoDocRefOTRO"])'), 'Documento del proveedor')
+        self.assertEqual(reference.xpath('string(*[local-name()="Numero"])'), 'PROV-8')
+        self.assertEqual(reference.xpath('string(*[local-name()="Codigo"])'), '04')
+        self.assertEqual(reference.xpath('string(*[local-name()="FechaEmisionIR"])'), '2026-11-27T12:00:00-06:00')
+        schema, namespace = reference_schema('FacturaElectronicaCompra_V4.4.xsd')
+        self.assertEqual(etree.QName(reference).namespace, namespace)
+        self.assertTrue(schema.validate(reference), schema.error_log.last_error)
+
+    def test_an_fec_without_the_supplier_number_is_not_issued(self):
+        """Hacienda pruebas rejected it (-131, -80): the user is told to fill the bill reference instead."""
+        supplier = self.env['res.partner'].create({'name': "Proveedor sin referencia"})
+        self._summary_of(supplier, [(self.wine, 1000, self.iva)], 9, 'FEC', vendor_ref=False)
+        invoice = self.refused_invoice
+        self.assertIn('Bill Reference', invoice.einvoice_error_detail)
+        self.assertNotEqual(invoice.state_tributacion, 'aceptado')
+
+    def test_a_rejected_fec_without_the_supplier_number_keeps_its_key(self):
+        """The number is checked before the rejected FEC takes a new sequence: the retry finds the same key and XML."""
+        supplier = self.env['res.partner'].create({'name': "Proveedor rechazado sin referencia"})
+        number_before = f'5062711260031011234560020000101000000000{10}100000008'
+        self._summary_of(supplier, [(self.wine, 1000, self.iva)], 10, 'FEC', vendor_ref=False, rejected=True)
+        invoice = self.refused_invoice
+        self.assertIn('Bill Reference', invoice.einvoice_error_detail)
+        self.assertEqual(invoice.number_electronic, number_before)
+        self.assertEqual(invoice.sequence, f'0020000101000000000{10}')
+        self.assertEqual(base64.b64decode(invoice.xml_comprobante), b'<old/>')
 
     def test_the_tax_breakdown_of_an_export_keeps_the_zero_rate(self):
         """An FEE carries no exoneration; a code at 0 % because of its rate keeps its breakdown, as it always did."""
