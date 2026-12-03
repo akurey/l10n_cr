@@ -234,7 +234,7 @@ def get_token_hacienda(inv, tipo_ambiente):
                                             response.status_code))
             if 200 <= response.status_code <= 299:
                 token_hacienda = response_json.get('access_token')
-                last_tokens[inv.company_id.id] = token
+                last_tokens[inv.company_id.id] = token_hacienda
                 last_tokens_time[inv.company_id.id] = time.time()
                 last_tokens_expire[inv.company_id.id] = response_json.get('expires_in')
                 last_tokens_refresh[inv.company_id.id] = response_json.get('refresh_expires_in')

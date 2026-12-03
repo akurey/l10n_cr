@@ -50,6 +50,19 @@ class TestTokenHacienda(TransactionCase):
                                                'refresh_expires_in': 600}))
         self.assertEqual(token, 'abc')
 
+    def test_token_is_cached(self):
+        """Regression test: the freshly fetched token must be cached (not the stale value that
+        was in `last_tokens` before the call), otherwise every call re-authenticates against
+        Hacienda's IdP instead of reusing the token for its ~5 minute validity window."""
+        response = FakeResponse(200, {'access_token': 'abc', 'expires_in': 300,
+                                      'refresh_expires_in': 600})
+        with patch.object(api_facturae.requests, 'request', return_value=response) as mock_request:
+            first = api_facturae.get_token_hacienda(self.invoice, 'api-prod')
+            second = api_facturae.get_token_hacienda(self.invoice, 'api-prod')
+        self.assertEqual(first, 'abc')
+        self.assertEqual(second, 'abc')
+        mock_request.assert_called_once()
+
     @mute_logger('odoo.addons.cr_electronic_invoice.models.api_facturae')  # "token_hacienda failed", on purpose
     def test_rejected_credentials(self):
         with self.assertRaisesRegex(UserError, r'HTTP 401: Invalid user credentials.*ambiente Pruebas'):
