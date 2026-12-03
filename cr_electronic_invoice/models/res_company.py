@@ -246,8 +246,16 @@ class CompanyElectronic(models.Model):
         if self.frm_ws_ambiente == 'disabled':
             return
         self.get_expiration_date()
+        # get_token_hacienda() only ever reads `.company_id` (.id, .frm_ws_identificador,
+        # .frm_ws_password) off its first argument, so build a throwaway, non-persisted
+        # stand-in record whose company_id is THIS company (self). Passing self.env.user
+        # directly is wrong: res.users.company_id is that user's own stored default/main
+        # company, which in a multi-company setup is generally NOT self - e.g. an admin
+        # editing company B's connection settings while their own default company is A
+        # would silently test company A's credentials instead of company B's.
+        stand_in = self.env.user.new({'company_id': self.id})
         token_m_h = api_facturae.get_token_hacienda(
-            self.env.user, self.frm_ws_ambiente)
+            stand_in, self.frm_ws_ambiente)
         if token_m_h:
             environment = dict(self._fields['frm_ws_ambiente']._description_selection(self.env))
             self.message_post(
