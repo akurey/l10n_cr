@@ -841,7 +841,8 @@ def append_reference_info(sb, inv, tipo_documento_referencia, numero_documento_r
     sb.append('<TipoDocIR>' + str(tipo_documento_referencia) + '</TipoDocIR>')
     if str(tipo_documento_referencia) == '99':
         sb.append('<TipoDocRefOTRO>' + escape(inv.reference_document_other.strip()) + '</TipoDocRefOTRO>')
-    sb.append('<Numero>' + str(numero_documento_referencia) + '</Numero>')
+    if numero_documento_referencia:  # <Numero> is optional: never write "False" or an empty node
+        sb.append('<Numero>' + str(numero_documento_referencia) + '</Numero>')
     sb.append('<FechaEmisionIR>' + fecha_emision_referencia + '</FechaEmisionIR>')
     sb.append('<Codigo>' + str(codigo_referencia) + '</Codigo>')
     if str(codigo_referencia) == '99':
