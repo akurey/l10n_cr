@@ -144,6 +144,32 @@ class TestTokenHacienda(TransactionCase):
         self.assertIn('Conexión correcta con Hacienda (Pruebas)', body)
         self.assertIn('La llave criptográfica vence el', body)
 
+    def test_get_token_tests_this_company_not_the_users_active_one(self):
+        """T04294: 'Probar conexión' on company B's form must test B's OWN Hacienda
+        credentials, even when the current user's active/default company is a different
+        one (A) - e.g. an admin managing several client companies from one login."""
+        company_a = self.env['res.company'].create({
+            'name': 'Company A - T04294',
+            'frm_ws_identificador': 'user-a', 'frm_ws_password': 'password-a',
+        })
+        company_b = self.env['res.company'].create({
+            'name': 'Company B - T04294', 'frm_ws_ambiente': 'api-stag',
+            'frm_ws_identificador': 'user-b', 'frm_ws_password': 'password-b',
+        })
+        # The current user's active/default company is A, not B.
+        self.env.user.write({
+            'company_ids': [(4, company_a.id), (4, company_b.id)],
+            'company_id': company_a.id,
+        })
+        api_facturae.last_tokens.pop(company_b.id, None)
+        response = FakeResponse(200, {'access_token': 'abc', 'expires_in': 300, 'refresh_expires_in': 600})
+        with patch.object(api_facturae.requests, 'request', return_value=response) as mock_request:
+            company_b.test_get_token()
+        sent_data = mock_request.call_args.kwargs['data']
+        self.assertEqual(sent_data['username'], 'user-b',
+                         "Tested company A's credentials instead of company B's")
+        self.assertEqual(sent_data['password'], 'password-b')
+
     def test_connection_error(self):
         with patch.object(api_facturae.requests, 'request', side_effect=requests.exceptions.ConnectionError('down')):
             with self.assertRaisesRegex(api_facturae.HaciendaUnavailable, 'could not be reached'):
