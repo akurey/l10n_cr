@@ -330,7 +330,8 @@ class AccountInvoiceElectronic(models.Model):
                               store=True, index=True, help="The Parnter Tax Identification Number.")
     company_vat = fields.Char(string='Company Tax ID', related="partner_id.vat",
                               store=True, index=True, help="Your Company Tax Identification Number.")
-    rep_string = fields.Text()
+    # The payment receipt is signed with the company's key from this text: only the code writes it.
+    rep_string = fields.Text(copy=False, groups='base.group_system')
 
     def _compute_qr_code(self):
         for record in self:
@@ -375,7 +376,8 @@ class AccountInvoiceElectronic(models.Model):
         authorized = partner._cr_exoneration_cabys()
         update = _('choose the fiscal position again and press «Update Taxes and Accounts».')
         for line in self.invoice_line_ids.filtered(
-                lambda ln: ln.display_type == 'product' and not ln._cr_is_discount_line()):
+                lambda ln: ln.display_type == 'product' and ln._cr_einvoice_has_amount()
+                and not ln._cr_is_discount_line()):
             cabys = line._cr_cabys_code()
             if cabys in authorized and line.tax_ids.filtered(
                     lambda t: t.tax_code == '01' and t.amount and not t.has_exoneration):
@@ -849,8 +851,8 @@ class AccountInvoiceElectronic(models.Model):
                                 '01')
 
                             xml_firmado = api_facturae.sign_xml(
-                                inv.company_id.signature,
-                                inv.company_id.frm_pin, xml)
+                                inv.company_id.sudo().signature,
+                                inv.company_id.sudo().frm_pin, xml)
 
                             inv.fname_xml_comprobante = tipo_documento + '_' + inv.number_electronic + '.xml'
                             self.env['ir.attachment'].sudo().create({'name': inv.fname_xml_comprobante,
@@ -1640,8 +1642,8 @@ class AccountInvoiceElectronic(models.Model):
 
                     xml_to_sign = str(xml_string_builder)
                     xml_firmado = api_facturae.sign_xml(
-                        inv.company_id.signature,
-                        inv.company_id.frm_pin,
+                        inv.company_id.sudo().signature,
+                        inv.company_id.sudo().frm_pin,
                         xml_to_sign)
                     
                     total_no_sujeto = round(total_servicio_no_sujeto + total_mercaderia_no_sujeto, 5)
@@ -1655,7 +1657,7 @@ class AccountInvoiceElectronic(models.Model):
                                                                             total_impuestos, total_iva_devuelto,
                                                                             total_otros_cargos,
                                                                             total_no_sujeto=total_no_sujeto)
-                            inv.rep_string = rep_xml_builder
+                            inv.sudo().rep_string = rep_xml_builder
                         except Exception as error:
                             inv.message_post(subject=_('Error'),
                                             body=_('Warning!.\n Error in generate_rep_xml: ') + str(error))
