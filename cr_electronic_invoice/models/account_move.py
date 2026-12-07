@@ -2100,6 +2100,20 @@ class AccountInvoiceElectronic(models.Model):
         # e.g. core's "auto-post similar bills?" suggestion, shown after posting
         return result
 
+    def _cr_corrects_a_ticket(self):
+        """Whether this note corrects a ticket through other notes: a debit note that cancels the credit note of a
+        ticket refers to the credit note, and has no receiver either."""
+        self.ensure_one()
+        note, seen = self, set()
+        while note.tipo_documento in ('NC', 'ND') and note.id not in seen:
+            seen.add(note.id)
+            if note.reference_document_id.code == REFERENCE_DOCUMENT_CODES['TE']:
+                return True
+            note = note.invoice_id
+            if note.tipo_documento == 'TE':
+                return True
+        return False
+
     def _cr_einvoice_negative_lines(self):
         """Hacienda takes no negative line. A negative one (a promotion, a loyalty reward, a global discount) is
         sent as a commercial discount (07) of the positive lines with the same taxes, shared by their amounts, so

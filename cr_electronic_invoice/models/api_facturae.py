@@ -494,7 +494,8 @@ def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
         sb.append('<CodigoActividadEmisor>' + issuer_activity.code + '</CodigoActividadEmisor>')
     # A ticket has no receiver, and neither do the notes that correct one: Hacienda rejects a note whose receiver
     # is not that of the referenced document (-17). 04 is the ticket in the reference document types.
-    ticket_note = inv.tipo_documento in ('NC', 'ND') and tipo_documento_referencia == '04'
+    ticket_note = inv.tipo_documento in ('NC', 'ND') and (
+        tipo_documento_referencia == '04' or inv._name == 'account.move' and inv._cr_corrects_a_ticket())
     if inv.tipo_documento not in ['FEE', 'TE'] and not ticket_note and receiver_activity.code:
         sb.append('<CodigoActividadReceptor>' + receiver_activity.code + '</CodigoActividadReceptor>')
     sb.append('<NumeroConsecutivo>' + inv.number_electronic[21:41] + '</NumeroConsecutivo>')
