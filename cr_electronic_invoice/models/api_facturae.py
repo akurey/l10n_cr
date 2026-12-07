@@ -492,7 +492,10 @@ def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
         sb.append('<CodigoActividadEmisor>' + issuer_activity.code + '</CodigoActividadEmisor>')
     elif issuer_activity.code:
         sb.append('<CodigoActividadEmisor>' + issuer_activity.code + '</CodigoActividadEmisor>')
-    if inv.tipo_documento not in ['FEE', 'TE'] and receiver_activity.code:
+    # A ticket has no receiver, and neither do the notes that correct one: Hacienda rejects a note whose receiver
+    # is not that of the referenced document (-17). 04 is the ticket in the reference document types.
+    ticket_note = inv.tipo_documento in ('NC', 'ND') and tipo_documento_referencia == '04'
+    if inv.tipo_documento not in ['FEE', 'TE'] and not ticket_note and receiver_activity.code:
         sb.append('<CodigoActividadReceptor>' + receiver_activity.code + '</CodigoActividadReceptor>')
     sb.append('<NumeroConsecutivo>' + inv.number_electronic[21:41] + '</NumeroConsecutivo>')
     sb.append('<FechaEmision>' + inv.date_issuance + '</FechaEmision>')
@@ -526,7 +529,7 @@ def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
     sb.append('<CorreoElectronico>' + str(issuing_company.email) + '</CorreoElectronico>')
     sb.append('</Emisor>')
 
-    if inv.tipo_documento == 'TE' or (inv.tipo_documento == 'NC' and not receiver_company.vat):
+    if inv.tipo_documento == 'TE' or ticket_note or (inv.tipo_documento == 'NC' and not receiver_company.vat):
         pass
     else:
         vat = clean_identification(receiver_company.vat, receiver_company.identification_id.code)
