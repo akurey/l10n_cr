@@ -254,3 +254,19 @@ class TestNegativeLines(TransactionCase):
         self.assertEqual(len(signed), 1, invoice.einvoice_error_detail)
         self.assertNotEqual(invoice.number_electronic, old_key)
         self._check_only_the_paid_line(invoice, etree.fromstring(signed[0].encode()))
+
+    def test_a_line_without_vat_goes_as_exempt(self):
+        """The 4.4 schema requires a tax on every line: one without it carries the exempt rate (10)."""
+        invoice, xml = self._send([self._line(1000), self._line(500, taxes=self.env['account.tax'])])
+        self.assertTrue(xml is not None, invoice.einvoice_error_detail)
+        lines = self._nodes(xml, 'LineaDetalle')
+        self.assertEqual([self._nodes(line, 'CodigoTarifaIVA')[0].text for line in lines], ['08', '10'])
+        self.assertAlmostEqual(float(self._nodes(xml, 'TotalComprobante')[0].text), invoice.amount_total, delta=0.01)
+
+    def test_a_credit_note_keeps_a_line_without_cabys(self):
+        plain = self.env['product.product'].create({'name': "Sin CABYS de prueba"})
+        invoice, xml = self._send([self._line(1000), self._line(500, product=plain)], document='NC')
+        self.assertTrue(xml is not None, invoice.einvoice_error_detail)
+        self.assertEqual(len(self._nodes(xml, 'LineaDetalle')), 2)
+        self.assertEqual(len(self._nodes(xml, 'CodigoCABYS')), 1)
+        self.assertAlmostEqual(float(self._nodes(xml, 'TotalComprobante')[0].text), invoice.amount_total, delta=0.01)

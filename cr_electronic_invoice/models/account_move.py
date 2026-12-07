@@ -1426,10 +1426,10 @@ class AccountInvoiceElectronic(models.Model):
                                     line["codigoCabys"] = inv_line.product_id.cabys_code
                                 elif inv_line.product_id.categ_id and inv_line.product_id.categ_id.cabys_code:
                                     line["codigoCabys"] = inv_line.product_id.categ_id.cabys_code
-                                else:
+                                elif inv.tipo_documento != 'NC':
                                     cabys_error_msg = _('Warning!.\nLine without CABYS code: %s') % inv_line.name
                                     continue
-                            else:
+                            elif inv.tipo_documento != 'NC':
                                 cabys_error_msg = _('Warning!.\nLine without CABYS code: %s') % inv_line.name
                                 continue
 
@@ -1594,7 +1594,7 @@ class AccountInvoiceElectronic(models.Model):
                     if inv.invoice_id and not inv.invoice_origin:
                         inv.invoice_origin = inv.invoice_id.display_name
 
-                    if cabys_error_msg and inv.tipo_documento != 'NC':  # CAByS is not required for financial NCs
+                    if cabys_error_msg:
                         inv._cr_einvoice_fail(cabys_error_msg)
                         continue
 
