@@ -159,14 +159,34 @@ class CompanyElectronic(models.Model):
         new_comp_id = super().create(vals)
         # new_comp = self.browse(new_comp_id)
         new_comp_id.try_create_configuration_sequences()
+        new_comp_id.sudo().filtered('signature')._cr_set_key_expiration()
         return new_comp_id
 
     def write(self, vals):
-        return super().write(vals)
+        result = super().write(vals)
+        if 'signature' in vals or 'frm_pin' in vals:
+            self._cr_set_key_expiration(keep='date_expiration_sign' in vals)
+        return result
+
+    def _cr_set_key_expiration(self, keep=False):
+        """The due date comes from the key itself, so it is kept as soon as the key or its PIN is saved (it used to be
+        read only by the connection test). A key the PIN does not open leaves no date and does not stop the save: the
+        two may be saved one at a time, and the connection test and the sending say what is wrong."""
+        for company in self.sudo().with_context(bin_size=False):
+            expiration = False
+            if company.signature and company.frm_pin:
+                try:
+                    expiration = api_facturae.p12_expiration_date(company.signature, company.frm_pin)
+                except UserError:
+                    expiration = False
+            if expiration or not keep:
+                company.date_expiration_sign = expiration
 
     def get_days_left(self):
         today = datetime.today()
         date_due = self.date_expiration_sign
+        if not date_due:
+            return -1
         range_days = date_due - today
 
         return range_days.days
@@ -175,7 +195,10 @@ class CompanyElectronic(models.Model):
         days_left = self.get_days_left()
 
         message = ''
-        if days_left >= 0:
+        if not self.date_expiration_sign:
+            message = ('No se pudo leer el vencimiento de su llave criptográfica: revise la llave y el PIN de la '
+                       'compañía')
+        elif days_left >= 0:
             message = f'Su llave criptográfica está a punto de expirar, le quedan {days_left} día(s)'
         else:
             message = f'No podrá validar porque su llave criptográfica expiró hace {abs(days_left)} día(s)'

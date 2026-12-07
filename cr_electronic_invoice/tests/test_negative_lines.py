@@ -114,6 +114,12 @@ class TestNegativeLines(TransactionCase):
             self.assertEqual([[code for code, _amount in self._discounts(line)] for line in lines], [['07'], ['07']])
             self._assert_adds_up(invoice, xml)
 
+    def test_the_alert_shows_the_amount_with_its_currency(self):
+        invoice, _xml = self._send([self._line(64800.00002)])
+        text = invoice._cr_einvoice_alert_texts()['customer']
+        self.assertNotIn('.00002', text)
+        self.assertIn(invoice.currency_id.symbol, text)
+
     def test_the_promotion_stays_within_its_tax(self):
         invoice, xml = self._send([
             self._line(11300), self._line(10100, taxes=self.iva1),

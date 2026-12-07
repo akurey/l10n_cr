@@ -10,7 +10,7 @@ from odoo import models, fields, api, _
 from odoo.exceptions import UserError
 from odoo.tools.misc import get_lang
 from .qr_generator import GenerateQrCode
-from odoo.tools import float_compare, float_round, html2plaintext
+from odoo.tools import float_compare, float_round, formatLang, html2plaintext
 from markupsafe import Markup
 from num2words import num2words
 
@@ -1740,9 +1740,16 @@ class AccountInvoiceElectronic(models.Model):
             _('See the messages of the document.'),
             'detail_label': _('Detail:'),
             'customer': _('Customer: %(customer)s. Amount: %(amount)s.',
-                          customer=self.partner_id.display_name or '-', amount=self.amount_total),
+                          customer=self.partner_id.display_name or '-',
+                          amount=self._cr_einvoice_alert_amount()),
             'open': _('Open the document'),
         }
+
+    def _cr_einvoice_alert_amount(self):
+        """The total as a person reads it: two decimals, whatever the precision the currency is kept with."""
+        currency = self.currency_id
+        parts = [currency.symbol or currency.name, formatLang(self.env, self.amount_total, digits=2)]
+        return '\xa0'.join(parts if currency.position == 'before' else parts[::-1])
 
     def _cr_einvoice_alert(self):
         """Tell the company a document needs attention: an activity for the responsible user (one at a

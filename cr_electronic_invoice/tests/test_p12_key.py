@@ -47,3 +47,17 @@ class TestP12Key(TransactionCase):
     def test_signing_with_a_wrong_pin_is_a_user_error(self):
         with self.assertRaisesRegex(UserError, 'el PIN no corresponde'):
             api_facturae.sign_xml(self.p12, '9999', '<FacturaElectronica/>')
+
+    def test_saving_the_key_keeps_its_due_date(self):
+        company = self.env['res.company'].create({'name': "Compañía de la llave de prueba"})
+        company.write({'signature': self.p12})
+        self.assertFalse(company.date_expiration_sign, "no PIN yet: nothing to read")
+        company.write({'frm_pin': '9999'})
+        self.assertFalse(company.date_expiration_sign, "the PIN does not open the key: saved all the same")
+        self.assertEqual(company.get_days_left(), -1)
+        self.assertIn('revise la llave y el PIN', company.get_message_to_send())
+        company.write({'frm_pin': '1234'})
+        self.assertEqual(company.date_expiration_sign.date(), self.not_after.date())
+        self.assertGreater(company.get_days_left(), 300)
+        company.write({'signature': False})
+        self.assertFalse(company.date_expiration_sign)
