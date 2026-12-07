@@ -78,6 +78,12 @@ class InvoiceLineElectronic(models.Model):
         self.ensure_one()
         return self.quantity > 0 and self.price_unit < 0
 
+    def _cr_einvoice_has_amount(self):
+        """Whether the line is worth something. A line at no price (free shipping, pick-up, a courtesy) is left out of
+        the electronic document: Hacienda rejects it (-150), and without it the totals are the same."""
+        self.ensure_one()
+        return bool(self.quantity and round(self.price_unit, 5))
+
     def _get_computed_taxes(self):
         """With the exoneration fiscal position, the IVA of each line follows the customer's authorization: its
         percentage, and only on its CABYS codes."""
@@ -1220,6 +1226,15 @@ class AccountInvoiceElectronic(models.Model):
                     if negative_error:
                         inv._cr_einvoice_fail(negative_error)
                         continue
+                    refunded = inv._iva_devuelto_product()
+                    # other charges and the refunded VAT go outside the detail, so they do not make one
+                    detail = inv.invoice_line_ids.filtered(
+                        lambda ln: ln.display_type == 'product' and (not ln.product_id or (
+                            ln.product_id != refunded and ln.product_id.categ_id.name != 'Otros Cargos')))
+                    if detail and not any(line._cr_einvoice_has_amount() for line in detail):
+                        inv._cr_einvoice_fail(_('No line of the document has an amount: Hacienda takes no document '
+                                                'without detail, so it is not sent.'))
+                        continue
 
                     if inv.tipo_documento == 'FEC' and inv.state_tributacion == 'rechazado':
                         msg_body = _('Another FEC is being sent because the previous one was rejected by Hacienda. ')
@@ -1344,6 +1359,8 @@ class AccountInvoiceElectronic(models.Model):
                         if inv_line.display_type not in ('products'):  # skip sections and notes
                             continue
                         if inv_line.id in negative_ids:  # sent as a discount of the positive lines
+                            continue
+                        if not inv_line._cr_einvoice_has_amount():
                             continue
 
                         # Revisamos si está línea es de Otros Cargos
@@ -2130,7 +2147,7 @@ class AccountInvoiceElectronic(models.Model):
         units = defaultdict(float)
         for line in self.invoice_line_ids:
             product = line.product_id
-            if line.display_type != 'product' or not line.quantity or (
+            if line.display_type != 'product' or not line._cr_einvoice_has_amount() or (
                     product and (product == refunded_product or product.categ_id.name == 'Otros Cargos')):
                 continue
             price = line.tax_ids.compute_all(
