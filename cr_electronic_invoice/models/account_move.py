@@ -37,6 +37,9 @@ MAX_SEND_ATTEMPTS = 10
 EINVOICE_ISSUE_ACTIVITY = 'cr_electronic_invoice.mail_activity_einvoice_issue'
 # Reference document type (reference.document code) of each electronic document type.
 REFERENCE_DOCUMENT_CODES = {'FE': '01', 'ND': '02', 'NC': '03', 'TE': '04', 'FEE': '19'}
+# TipoDocIR of the replacement of a document Hacienda rejected, whatever its type. Declared as an invoice (01) or a
+# ticket (04), Hacienda looks for the key among the accepted documents and rejects the replacement too (-29).
+REJECTED_DOCUMENT_REFERENCE = '10'
 # TipoDocRefOTRO of the reference an FEC carries by default (Hacienda: 5 to 100 characters).
 FEC_REFERENCE_DOCUMENT_OTHER = 'Documento del proveedor'
 
@@ -1842,7 +1845,6 @@ class AccountInvoiceElectronic(models.Model):
         for inv in self.filtered(lambda m: m.state_tributacion == 'rechazado'
                                  and m.move_type in ('out_invoice', 'out_refund')):
             old_key = inv.number_electronic
-            old_type = inv.tipo_documento
             old_date = inv._cr_einvoice_issue_date()
             tipo_documento, sequence = inv.get_invoice_sequence()
             if not sequence:
@@ -1856,7 +1858,7 @@ class AccountInvoiceElectronic(models.Model):
                     'state_tributacion': False, 'error_count': 0, 'einvoice_error_detail': False,
                     'state_email': False, 'electronic_invoice_return_message': False}
             reference_document = self.env['reference.document'].search(
-                [('code', '=', REFERENCE_DOCUMENT_CODES.get(old_type))], limit=1)
+                [('code', '=', REJECTED_DOCUMENT_REFERENCE)], limit=1)
             # A credit or debit note keeps its reference to the document it corrects; anything that already
             # refers to another document keeps that reference too.
             if not inv.invoice_id and reference_document and \

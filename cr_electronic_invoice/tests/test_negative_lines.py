@@ -231,4 +231,8 @@ class TestNegativeLines(TransactionCase):
             invoice.action_cr_einvoice_replace()
         self.assertEqual(len(signed), 1, invoice.einvoice_error_detail)
         self.assertNotEqual(invoice.number_electronic, old_key)
-        self._check_only_the_paid_line(invoice, etree.fromstring(signed[0].encode()))
+        xml = etree.fromstring(signed[0].encode())
+        self._check_only_the_paid_line(invoice, xml)
+        reference = self._nodes(xml, 'InformacionReferencia')[0]
+        self.assertEqual([self._nodes(reference, tag)[0].text for tag in ('TipoDocIR', 'Numero', 'Codigo')],
+                         ['10', old_key, '16'])

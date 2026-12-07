@@ -273,7 +273,7 @@ class TestSendErrors(TransactionCase):
                          (NEW_CLAVE, NEW_CONSECUTIVO, NEW_CONSECUTIVO))
         self.assertFalse(invoice.state_tributacion)
         self.assertEqual(invoice.reference_code_id.code, '16')
-        self.assertEqual(invoice.reference_document_id.code, '01')
+        self.assertEqual(invoice.reference_document_id.code, '10', "a document Hacienda rejected (-29 otherwise)")
         self.assertEqual(invoice.not_loaded_invoice, CLAVE)
         self.assertEqual(str(invoice.not_loaded_invoice_date), '2026-11-26', "the rejected one's issue date")
         self.assertFalse(invoice.xml_comprobante)
@@ -297,14 +297,14 @@ class TestSendErrors(TransactionCase):
         self.assertEqual(self.invoice.not_loaded_invoice, NEW_CLAVE)
         self.assertEqual(str(self.invoice.not_loaded_invoice_date), '2026-11-27')
 
-    def test_replacement_of_an_export_invoice_refers_to_an_export_invoice(self):
+    def test_replacement_of_an_export_invoice_refers_to_a_rejected_document(self):
         self.invoice.write({'tipo_documento': 'FEE', 'state_tributacion': 'rechazado'})
         with patch.object(type(self.invoice), 'get_invoice_sequence', lambda move: ('FEE', '0000000009')), \
                 patch.object(api_facturae, 'get_clave_hacienda',
                              return_value={'clave': NEW_CLAVE, 'consecutivo': NEW_CONSECUTIVO}), \
                 patch.object(type(self.invoice), 'generate_and_send_invoice', lambda move: None):
             self.invoice.action_cr_einvoice_replace()
-        self.assertEqual(self.invoice.reference_document_id.code, '19')
+        self.assertEqual(self.invoice.reference_document_id.code, '10')
 
     def test_replacement_of_a_credit_note_keeps_its_reference(self):
         note = self.env['account.move'].create({
