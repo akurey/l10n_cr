@@ -181,3 +181,19 @@ class TestNegativeLines(TransactionCase):
         with patch.object(type(self.env['account.move']), '_cr_einvoice_payment_products',
                           lambda move: self.promo):
             self._assert_not_sent([self._line(11300), self._line(-1130, product=self.promo)], "gift card")
+
+    def test_a_promotion_of_everything_leaves_exact_zeros(self):
+        invoice, xml = self._send([self._line(1000, quantity=3), self._line(1000, quantity=3),
+                                   self._line(-6000, product=self.promo)])
+        self.assertTrue(xml is not None, invoice.message_ids.mapped('body'))
+        self.assertEqual([float(node.text) for node in self._nodes(xml, 'SubTotal')], [0.0, 0.0])
+        text = etree.tostring(xml).decode()
+        self.assertNotIn('e-0', text)
+        self.assertNotIn('>-0', text)
+
+    def test_a_negative_line_discounted_in_full_is_not_sent(self):
+        invoice, xml = self._send([self._line(1000), self._line(-100, product=self.promo, discount=100)])
+        self.assertTrue(xml is not None, invoice.message_ids.mapped('body'))
+        self.assertEqual(len(self._nodes(xml, 'LineaDetalle')), 1)
+        self.assertNotIn('>-', etree.tostring(xml).decode())
+        self.assertAlmostEqual(float(self._nodes(xml, 'TotalComprobante')[0].text), invoice.amount_total, delta=0.01)

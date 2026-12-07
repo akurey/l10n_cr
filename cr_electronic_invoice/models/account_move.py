@@ -72,14 +72,39 @@ class InvoiceLineElectronic(models.Model):
         self.ensure_one()
         return self.product_id.cabys_code or self.product_id.categ_id.cabys_code or ''
 
+    def _cr_is_discount_line(self):
+        """A negative price (a promotion, a reward): it is not a line of the electronic document, it goes as a
+        discount of the positive lines with the same taxes, so it has no CABYS to check."""
+        self.ensure_one()
+        return self.quantity > 0 and self.price_unit < 0
+
     def _get_computed_taxes(self):
         """With the exoneration fiscal position, the IVA of each line follows the customer's authorization: its
         percentage, and only on its CABYS codes."""
         taxes = super()._get_computed_taxes()
         move = self.move_id
         if taxes and move.is_sale_document(include_receipts=True) and move.show_exoneration:
+            if self.display_type == 'product' and self._cr_is_discount_line():
+                return self._cr_discounted_taxes(taxes)
             taxes = taxes._cr_exonerated_for(move.partner_id, self._cr_cabys_code(), move.fiscal_position_id)
         return taxes
+
+    def _cr_discounted_taxes(self, taxes):
+        """The taxes of a discount line of an exonerated customer when the taxes are computed again: those the lines
+        it discounts get (the lines with the same IVA before exoneration). With several possibilities it keeps its
+        own: which lines it discounts is not known here."""
+        def before_exoneration(these):
+            return {(tax.tax_root if tax.has_exoneration else tax).id for tax in these}
+
+        mine = before_exoneration(self.tax_ids or taxes)
+        others = self.move_id.invoice_line_ids.filtered(
+            lambda ln: ln.display_type == 'product' and not ln._cr_is_discount_line())
+        matching = []
+        for line in others:
+            theirs = line._get_computed_taxes()
+            if before_exoneration(theirs) == mine and theirs not in matching:
+                matching.append(theirs)
+        return matching[0] if len(matching) == 1 else self.tax_ids or taxes
 
     @api.depends('transaction_type')
     def _compute_price_unit(self):
@@ -327,8 +352,11 @@ class AccountInvoiceElectronic(models.Model):
         with another percentage (the customer's data changed), or the full IVA on a CABYS it covers (lines copied from
         a sale order, or set before the authorization was filled in). Hacienda would get a wrong document."""
         self.ensure_one()
+        # a discount has no CABYS to check: what it needs is lines with its taxes, said before posting
+        discount_error = self._cr_einvoice_negative_lines()[2]
+        problems = [discount_error] if discount_error else []
         if self.reversed_entry_id:
-            return self._cr_reversal_exoneration_problems()
+            return problems + self._cr_reversal_exoneration_problems()
         partner = self.partner_id
         if not 0 < partner.percentage_exoneration <= 100:
             return [_('The customer\'s percentage of VAT exoneration must be between 0 and 100.')]
@@ -337,8 +365,8 @@ class AccountInvoiceElectronic(models.Model):
                       'percentage of VAT exoneration to 100.')]
         authorized = partner._cr_exoneration_cabys()
         update = _('choose the fiscal position again and press «Update Taxes and Accounts».')
-        problems = []
-        for line in self.invoice_line_ids.filtered(lambda l: l.display_type == 'product'):
+        for line in self.invoice_line_ids.filtered(
+                lambda ln: ln.display_type == 'product' and not ln._cr_is_discount_line()):
             cabys = line._cr_cabys_code()
             if cabys in authorized and line.tax_ids.filtered(
                     lambda t: t.tax_code == '01' and t.amount and not t.has_exoneration):
@@ -390,10 +418,12 @@ class AccountInvoiceElectronic(models.Model):
             return line.tax_ids.filtered(lambda t: t.has_exoneration or t.tax_code == '01')
 
         given = {}  # CABYS -> the IVA taxes of each of the invoice's lines with it
-        for line in invoice.invoice_line_ids.filtered(lambda l: l.display_type == 'product'):
+        for line in invoice.invoice_line_ids.filtered(
+                lambda ln: ln.display_type == 'product' and not ln._cr_is_discount_line()):
             given.setdefault(line._cr_cabys_code(), []).append(iva_of(line))
         problems = []
-        for line in self.invoice_line_ids.filtered(lambda l: l.display_type == 'product'):
+        for line in self.invoice_line_ids.filtered(
+                lambda ln: ln.display_type == 'product' and not ln._cr_is_discount_line()):
             options = given.get(line._cr_cabys_code(), [])
             expected = self.env['account.tax'].union(*options).filtered('has_exoneration')
             iva = iva_of(line)
@@ -1356,7 +1386,7 @@ class AccountInvoiceElectronic(models.Model):
                                 5) or 0.0
 
                             shared = shared_discounts.get(inv_line.id, 0.0)
-                            subtotal_line = round(base_line - descuento - shared, 5)
+                            subtotal_line = round(base_line - descuento - shared, 5) or 0.0  # never "-0.0"
 
                             detalle_linea = (inv_line.name or '')[:160].replace('"', '')
 
@@ -2091,10 +2121,13 @@ class AccountInvoiceElectronic(models.Model):
                 continue
             price = line.tax_ids.compute_all(
                 line.price_unit, currency, 1, product=product, partner=self.partner_id)['total_excluded']
-            amount = round(round(price, 5) * line.quantity * (1 - line.discount / 100.0), 5)
+            price = round(price, 5)
+            # rounded as the XML does it, so a line covered in full is left at exactly zero
+            amount = round(round(price * line.quantity, 5) - round(price * line.quantity * line.discount / 100.0, 5), 5)
             taxes = tuple(sorted(line.tax_ids.ids))
             units[taxes] += abs(line.quantity)
-            if amount >= 0 and line.quantity > 0:
+            # by the sign of the price too: a negative line with a 100 % discount adds up to -0.0
+            if price >= 0 and amount >= 0 and line.quantity > 0:
                 positive[taxes].append((line.id, amount))
                 continue
             if product and product in payment_products:
@@ -2115,12 +2148,19 @@ class AccountInvoiceElectronic(models.Model):
             targets = [(line_id, value) for line_id, value in positive.get(taxes, []) if value > 0]
             available = sum(value for _line_id, value in targets)
             # The price without taxes is rounded per unit, so a 100 % promotion may exceed them by some cents
-            if amount - available > currency.rounding * (units[taxes] + 1):
+            tolerance = currency.rounding * (units[taxes] + 1)
+            if amount - available > tolerance:
                 return {}, set(), self.env._(
                     'The discount "%(name)s" cannot be sent: %(amount)s without taxes, but the lines with the same '
                     'taxes only add up to %(available)s.', name=', '.join(names[taxes]),
                     amount=round(amount, 2), available=round(available, 2))
-            total = min(amount, available)
+            if not amount:
+                continue
+            if available - amount <= max(0.0001, 0.00001 * (units[taxes] + 1)):
+                # a 100 % promotion: nothing is left of the lines, not even 0.00001 (written as "1e-05")
+                discounts.update(targets)
+                continue
+            total = amount
             left = total
             for position, (line_id, value) in enumerate(targets, 1):
                 share = left if position == len(targets) else total * value / available
@@ -2156,8 +2196,17 @@ class AccountInvoiceElectronic(models.Model):
             lambda line: line.product_id.iva_devuelto_tarjeta
             and line.tax_ids and set(line.tax_ids.mapped('iva_tax_code')) == {'04'})
         # account.move.line has no price_tax in Odoo 19: the tax is total - subtotal.
-        iva_devuelto = sum(line.price_total - line.price_subtotal for line in refundable)
-        if iva_devuelto:
+        discounts, negative_ids, _error = self._cr_einvoice_negative_lines()
+        iva_devuelto = 0.0
+        # a negative line is already counted: it is what lowers the lines it discounts
+        for line in refundable.filtered(lambda ln: ln.id not in negative_ids):
+            vat = line.price_total - line.price_subtotal
+            discount = discounts.get(line.id)
+            if discount and line.price_subtotal:
+                # a promotion lowers the VAT charged on the line, and so what is given back
+                vat *= max(1 - discount / line.price_subtotal, 0)
+            iva_devuelto += vat
+        if not self.currency_id.is_zero(iva_devuelto):
             vals = {
                 'move_id': self.id,
                 'name': 'IVA Devuelto',

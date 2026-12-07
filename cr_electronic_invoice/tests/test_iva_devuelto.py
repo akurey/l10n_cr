@@ -81,3 +81,19 @@ class TestIvaDevuelto(TransactionCase):
     def test_xml_matches_the_product_variant(self):
         self.assertEqual(self.env['account.move']._iva_devuelto_product()._name, 'product.product')
         self.assertEqual(self.env['account.move']._iva_devuelto_product(), self.iva_devuelto)
+
+    def test_a_discount_of_the_same_product_counts_once(self):
+        invoice = self._invoice(self.card)
+        invoice.write({'invoice_line_ids': [
+            Command.create({'product_id': self.consult.id, 'quantity': 1, 'price_unit': -6000.0})]})
+        invoice._update_iva_devuelto_line()
+        self.assertAlmostEqual(self._refund_lines(invoice).price_unit, -1800.0)
+
+    def test_a_promotion_lowers_the_refund(self):
+        invoice = self._invoice(self.card)
+        promo = self.env['product.product'].create({'name': 'Promoción', 'type': 'service'})
+        # 10 % of the two 4 % lines, as a loyalty reward writes it
+        invoice.write({'invoice_line_ids': [Command.create(
+            {'product_id': promo.id, 'quantity': 1, 'price_unit': -6000.0, 'tax_ids': [Command.set(self.tax_4.ids)]})]})
+        invoice._update_iva_devuelto_line()
+        self.assertAlmostEqual(self._refund_lines(invoice).price_unit, -1800.0)
