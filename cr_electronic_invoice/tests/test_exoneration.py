@@ -141,6 +141,10 @@ class TestExoneration(TransactionCase):
         self.assertIn("full IVA", problems[0], "an authorized line left with the full IVA (copied from an order)")
         invoice.invoice_line_ids[0].tax_ids = self._exonerated(WINE)
         self.assertEqual(invoice._cr_exoneration_problems(), [])
+        invoice.invoice_line_ids[1].write({'price_unit': 0, 'tax_ids': self._exonerated(WINE).ids})
+        self.assertEqual(invoice._cr_exoneration_problems(), [],
+                         "a free line is not sent: nothing is asked of its CABYS")
+        invoice.invoice_line_ids[1].write({'price_unit': 1000, 'tax_ids': self.iva.ids})
         self.customer.percentage_exoneration = 130
         self.assertEqual(len(invoice._cr_exoneration_problems()), 1, "said once, not once per line")
 

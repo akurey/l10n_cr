@@ -1,9 +1,10 @@
 from itertools import count
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from lxml import etree
 
 from odoo import Command, fields
+from odoo.exceptions import AccessError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 
@@ -236,3 +237,57 @@ class TestNegativeLines(TransactionCase):
         reference = self._nodes(xml, 'InformacionReferencia')[0]
         self.assertEqual([self._nodes(reference, tag)[0].text for tag in ('TipoDocIR', 'Numero', 'Codigo')],
                          ['10', old_key, '16'])
+
+    # Sending is the work of whoever bills, who cannot read the key, its PIN or the Hacienda password.
+
+    def _biller(self):
+        return self.env['res.users'].create({
+            'name': "Facturación de prueba", 'login': 'facturacion.prueba@example.com',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                       self.env.ref('account.group_account_invoice').id])]})
+
+    def test_who_is_not_an_administrator_sends_retries_and_replaces(self):
+        self.env.company.phone = '+506 2222 2222'
+        invoice, __ = self._send([self._line(1000)])
+        invoice.journal_id.FE_sequence_id = self.env['ir.sequence'].create(
+            {'name': "FE de prueba", 'padding': 10, 'company_id': invoice.company_id.id})
+        user = self._biller()
+        for state, action in ((False, 'generate_and_send_invoice'), ('error', 'action_cr_einvoice_retry'),
+                              ('rechazado', 'action_cr_einvoice_replace')):
+            self.env.invalidate_all()  # the XML is saved as an attachment, behind the field's cache
+            invoice.write({'xml_comprobante': False, 'state_tributacion': state})
+            self.env.invalidate_all()
+            signed, sign, token = self._signing()
+            with sign, token:
+                getattr(invoice.with_user(user), action)()
+            self.assertEqual(len(signed), 1, f"{action}: {invoice.einvoice_error_detail}")
+
+    def test_who_is_not_an_administrator_logs_in_to_hacienda(self):
+        self.env.company.write({'frm_ws_identificador': 'cpj-prueba', 'frm_ws_password': 'clave de prueba'})
+        invoice, __ = self._send([self._line(1000)])
+        answer = MagicMock(status_code=200)
+        answer.json.return_value = {'access_token': 'token-de-prueba', 'expires_in': 0}
+        with patch.object(api_facturae.requests, 'request', return_value=answer) as request:
+            token = api_facturae.get_token_hacienda(invoice.with_user(self._biller()), 'api-stag')
+        self.assertEqual(token, 'token-de-prueba')
+        self.assertEqual(request.call_args.kwargs['data']['password'], 'clave de prueba')
+
+    def test_who_is_not_an_administrator_signs_the_receipt_of_a_payment(self):
+        self.env.company.phone = '+506 2222 2222'  # part of the receipt's key
+        invoice, __ = self._send([self._line(1000)])
+        invoice.action_post()
+        invoice.sudo().rep_string = ('<Rep><Clave></Clave><NumeroConsecutivo></NumeroConsecutivo>'
+                                     '<FechaEmision></FechaEmision></Rep>')
+        user = self._biller()
+        with self.assertRaises(AccessError):
+            invoice.with_user(user).write({'rep_string': "<Otro/>"})
+        self.env.invalidate_all()
+        signed, sign, __ = self._signing()
+        wizard = self.env['account.payment.register'].with_user(user).with_context(
+            active_model='account.move', active_ids=invoice.ids).create({})
+        with sign, patch.object(api_facturae, 'get_token_hacienda', return_value='token-de-prueba'), \
+                patch.object(api_facturae, 'send_xml_rep'), \
+                patch.object(api_facturae, 'consulta_clave', return_value={'ind-estado': 'procesando'}):
+            payment = wizard._create_payments()
+        self.assertEqual(len(signed), 1)
+        self.assertIn(payment.clave, signed[0])

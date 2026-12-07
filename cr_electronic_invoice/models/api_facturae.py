@@ -204,8 +204,9 @@ def get_token_hacienda(inv, tipo_ambiente):
     # token obtained under one environment/credentials would be reused after
     # the user switches environment or fixes the username/password, sending
     # documents with a token that doesn't match where they're being sent.
-    key = (inv.company_id.id, tipo_ambiente, inv.company_id.frm_ws_identificador,
-           inv.company_id.frm_ws_password)
+    # sudo: the password is for administrators to read, and for whoever sends a document to log in with
+    password = inv.company_id.sudo().frm_ws_password
+    key = (inv.company_id.id, tipo_ambiente, inv.company_id.frm_ws_identificador, password)
 
     token = last_tokens.get(key, False)
     token_time = last_tokens_time.get(key, False)
@@ -220,7 +221,7 @@ def get_token_hacienda(inv, tipo_ambiente):
                 'client_secret': '',
                 'grant_type': 'password',
                 'username': inv.company_id.frm_ws_identificador,
-                'password': inv.company_id.frm_ws_password}
+                'password': password}
 
         # establecer el ambiente al cual me voy a conectar
         endpoint = fe_enums.UrlHaciendaToken[tipo_ambiente]
