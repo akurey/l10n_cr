@@ -253,7 +253,11 @@ class TestNegativeLines(TransactionCase):
             invoice.action_cr_einvoice_replace()
         self.assertEqual(len(signed), 1, invoice.einvoice_error_detail)
         self.assertNotEqual(invoice.number_electronic, old_key)
-        self._check_only_the_paid_line(invoice, etree.fromstring(signed[0].encode()))
+        xml = etree.fromstring(signed[0].encode())
+        self._check_only_the_paid_line(invoice, xml)
+        reference = self._nodes(xml, 'InformacionReferencia')[0]
+        self.assertEqual([self._nodes(reference, tag)[0].text for tag in ('TipoDocIR', 'Numero', 'Codigo')],
+                         ['10', old_key, '16'])
 
     def test_a_line_without_vat_goes_as_exempt(self):
         """The 4.4 schema requires a tax on every line: one without it carries the exempt rate (10)."""
