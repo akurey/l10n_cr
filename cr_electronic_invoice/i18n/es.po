@@ -4074,3 +4074,27 @@ msgstr ""
 "La factura electrónica de compra (FEC) hace referencia al documento del "
 "proveedor: llená el campo «Referencia de la factura» con su número antes de "
 "emitirla. Hacienda rechaza el documento sin él."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "The line \"%s\" pays with a gift card or eWallet: it is not a discount, and sending it in the electronic document is not supported."
+msgstr "La línea \"%s\" paga con una tarjeta de regalo o monedero: no es un descuento y todavía no se puede enviar en el comprobante electrónico."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "The line \"%s\" deducts a down payment: it is not a discount, and sending it in the electronic document is not supported."
+msgstr "La línea \"%s\" resta un anticipo: no es un descuento y todavía no se puede enviar en el comprobante electrónico."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "The line \"%s\" has a negative quantity: a return needs its own credit note."
+msgstr "La línea \"%s\" tiene cantidad negativa: una devolución necesita su propia nota de crédito."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "The discount \"%(name)s\" cannot be sent: %(amount)s without taxes, but the lines with the same taxes only add up to %(available)s."
+msgstr "El descuento \"%(name)s\" no se puede enviar: son %(amount)s sin impuestos, pero las líneas con los mismos impuestos solo suman %(available)s."
