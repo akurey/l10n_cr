@@ -1,5 +1,6 @@
 import base64
 import datetime
+from unittest.mock import patch
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -7,6 +8,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import NameOID
 
+from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
@@ -61,3 +63,33 @@ class TestP12Key(TransactionCase):
         self.assertGreater(company.get_days_left(), 300)
         company.write({'signature': False})
         self.assertFalse(company.date_expiration_sign)
+
+    def test_a_file_without_certificate_does_not_stop_the_save(self):
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        p12 = base64.b64encode(pkcs12.serialize_key_and_certificates(
+            b'prueba', key, None, None, serialization.BestAvailableEncryption(b'1234')))
+        with self.assertRaisesRegex(UserError, 'el PIN no corresponde'):
+            api_facturae.p12_expiration_date(p12, '1234')
+        company = self.env['res.company'].create({'name': "Compañía sin certificado de prueba"})
+        company.write({'signature': p12, 'frm_pin': '1234'})
+        self.assertFalse(company.date_expiration_sign)
+
+    def test_a_key_that_could_not_be_read_is_announced(self):
+        user = self.env['res.users'].create(
+            {'name': "Aviso de prueba", 'login': 'aviso.llave@example.com', 'email': 'aviso.llave@example.com'})
+        self.env['res.company'].search([]).write({'range_days': 0})
+        company = self.env['res.company'].create({'name': "Compañía con PIN malo de prueba"})
+        company.write({'send_user_ids': [Command.set(user.ids)], 'range_days': 5, 'date_expiration_sign': False})
+        send = 'odoo.addons.mail.models.mail_template.MailTemplate.send_mail'
+        with patch(send) as sent:
+            self.env['res.company']._cron_send_email_notifications()
+        sent.assert_not_called()  # without a key there is nothing to announce
+        company.write({'signature': self.p12, 'frm_pin': '9999'})
+        with patch(send, autospec=True) as sent:
+            self.env['res.company']._cron_send_email_notifications()
+        sent.assert_called_once()
+        # the message is about that company, not about the recipient's own one
+        context = sent.call_args.args[0].env.context
+        message = user.company_id.with_context(context).get_message_to_send()
+        self.assertTrue(message.startswith(company.name), message)
+        self.assertIn('revise la llave y el PIN', message)

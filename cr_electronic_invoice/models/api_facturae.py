@@ -1734,6 +1734,8 @@ def load_p12(p12file, password):
         private_key, certificate, _chain = crypto_pkcs12.load_key_and_certificates(
             base64.b64decode(p12file), _password
         )
+        if private_key is None or certificate is None:
+            raise ValueError('the file has no key or no certificate')
     except ValueError:
         raise UserError(_(
             'No se pudo abrir la llave criptográfica de la compañía: el PIN no corresponde al '
