@@ -25,9 +25,6 @@ _logger = logging.getLogger(__name__)
 # Discount code (CodigoDescuento) sent when the line has none: "Descuento Comercial".
 DEFAULT_DISCOUNT_CODE = '07'
 DEFAULT_DISCOUNT_NATURE = 'Descuento Comercial'
-# Hacienda takes 01 only for a line given away, i.e. discounted at 100 % (-518)
-GIFT_DISCOUNT_CODE = '01'
-GIFT_DISCOUNT_NATURE = 'Descuento por regalía'
 
 EXONERATION_FISCAL_POSITION = "Exonerado 13%"
 # Authorization types whose exoneration cites the article and clause of the law (Articulo and Inciso in the XML,
@@ -1395,17 +1392,15 @@ class AccountInvoiceElectronic(models.Model):
                             if inv_line.discount and price_unit > 0:
                                 total_descuento += descuento
                                 line["montoDescuento"] = descuento
-                                # Without a code, a discount is a commercial one (07), or a gift (01) when it is
-                                # the whole line. Every partial discount used to go as 01 and was rejected (-518).
-                                gift = inv_line.discount >= 100
-                                line["codigoDescuento"] = inv_line.discount_code_id.code or (
-                                    GIFT_DISCOUNT_CODE if gift else DEFAULT_DISCOUNT_CODE)
+                                # Without a code, a discount is a commercial one (07), also on a whole line: 01
+                                # "Descuento por regalía" is only for a 100 % discount (-518) and then Hacienda
+                                # wants the VAT of the full amount, assumed by the issuer (-45).
+                                line["codigoDescuento"] = inv_line.discount_code_id.code or DEFAULT_DISCOUNT_CODE
                                 if inv_line.discount_code_id.code == "99":
                                     line["codigoDescuentoOTRO"] = inv_line.other_discount_code
                                     line["naturalezaDescuento"] = inv_line.other_discount_code
                                 else:
-                                    line["naturalezaDescuento"] = inv_line.discount_code_id.name or (
-                                        GIFT_DISCOUNT_NATURE if gift else DEFAULT_DISCOUNT_NATURE)
+                                    line["naturalezaDescuento"] = inv_line.discount_code_id.name or DEFAULT_DISCOUNT_NATURE
                                 line["porcentajeDescuento"] = inv_line.discount or 0.0
 
                             if shared:

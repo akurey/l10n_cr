@@ -135,11 +135,11 @@ class TestNegativeLines(TransactionCase):
         self.assertEqual(self._discounts(second), [('05', 1000.0), ('07', 1000.0)])
         self._assert_adds_up(invoice, xml)
 
-    def test_a_line_given_away_is_a_gift(self):
+    def test_a_line_given_away_is_a_commercial_discount(self):
         invoice, xml = self._send([self._line(11300), self._line(11300, discount=100)])
         self.assertIsNotNone(xml, invoice.einvoice_error_detail)
         _paid, gift = self._nodes(xml, 'LineaDetalle')
-        self.assertEqual(self._discounts(gift), [('01', 10000.0)])
+        self.assertEqual(self._discounts(gift), [('07', 10000.0)])
         self._assert_adds_up(invoice, xml)
 
     def test_combos_send_their_items_and_not_the_combo(self):
