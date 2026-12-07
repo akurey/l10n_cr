@@ -175,3 +175,60 @@ class TestNegativeLines(TransactionCase):
         with patch.object(type(self.env['account.move']), '_cr_einvoice_payment_products',
                           lambda move: self.promo):
             self._assert_not_sent([self._line(11300), self._line(-1130, product=self.promo)], "gift card")
+
+    # A line at no price: Hacienda rejects it (-150), with or without CABYS. It is left out of the document, also when
+    # a stuck or rejected document is sent again.
+
+    def _free(self, **values):
+        # the free shipping or pick-up of a web order: a service of its own, with no CABYS
+        return self._line(0, product=self.promo, **values)
+
+    def _signing(self):
+        signed = []
+
+        def sign(cert, password, xml):
+            signed.append(xml)
+            return xml.encode()
+
+        return signed, patch.object(api_facturae, 'sign_xml', side_effect=sign), patch.object(
+            api_facturae, 'get_token_hacienda', side_effect=api_facturae.HaciendaUnavailable('not sent in a test'))
+
+    def _check_only_the_paid_line(self, invoice, xml):
+        lines = self._nodes(xml, 'LineaDetalle')
+        self.assertEqual([self._nodes(line, 'NumeroLinea')[0].text for line in lines], ['1'])
+        self.assertAlmostEqual(float(self._nodes(xml, 'TotalComprobante')[0].text), invoice.amount_total, delta=0.01)
+
+    def test_a_free_line_is_not_sent(self):
+        invoice, xml = self._send([self._free(), self._line(1000), self._free(quantity=-1)])
+        self.assertTrue(xml is not None, invoice.einvoice_error_detail)
+        self._check_only_the_paid_line(invoice, xml)
+
+    def test_a_document_with_nothing_to_charge_says_why_it_is_not_sent(self):
+        invoice, xml = self._send([self._free()])
+        self.assertIsNone(xml)
+        self.assertEqual(invoice.state_tributacion, 'error')
+        self.assertIn('detail', invoice.with_context(lang='en_US').einvoice_error_detail.lower())
+
+    def test_retry_sends_a_stuck_document_without_the_free_line(self):
+        invoice, __ = self._send([self._line(1000), self._free()])
+        # as the one left in error by the missing CABYS of its free line: no XML was built
+        invoice.write({'xml_comprobante': False, 'state_tributacion': 'error'})
+        signed, sign, token = self._signing()
+        with sign, token:
+            invoice.action_cr_einvoice_retry()
+        self.assertEqual(len(signed), 1, invoice.einvoice_error_detail)
+        self._check_only_the_paid_line(invoice, etree.fromstring(signed[0].encode()))
+
+    def test_the_replacement_of_a_rejected_document_has_no_free_line(self):
+        self.env.company.phone = '+506 2222 2222'  # read to build the new key
+        invoice, __ = self._send([self._line(1000), self._free()])
+        invoice.journal_id.FE_sequence_id = self.env['ir.sequence'].create(
+            {'name': "FE de prueba", 'padding': 10, 'company_id': invoice.company_id.id})
+        invoice.state_tributacion = 'rechazado'
+        old_key = invoice.number_electronic
+        signed, sign, token = self._signing()
+        with sign, token:
+            invoice.action_cr_einvoice_replace()
+        self.assertEqual(len(signed), 1, invoice.einvoice_error_detail)
+        self.assertNotEqual(invoice.number_electronic, old_key)
+        self._check_only_the_paid_line(invoice, etree.fromstring(signed[0].encode()))

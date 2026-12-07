@@ -4098,3 +4098,9 @@ msgstr "La línea \"%s\" tiene cantidad negativa: una devolución necesita su pr
 #: code:addons/cr_electronic_invoice/models/account_move.py:0
 msgid "The discount \"%(name)s\" cannot be sent: %(amount)s without taxes, but the lines with the same taxes only add up to %(available)s."
 msgstr "El descuento \"%(name)s\" no se puede enviar: son %(amount)s sin impuestos, pero las líneas con los mismos impuestos solo suman %(available)s."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "No line of the document has an amount: Hacienda takes no document without detail, so it is not sent."
+msgstr "Ninguna línea del comprobante tiene monto: Hacienda no recibe un comprobante sin detalle, así que no se envía."
