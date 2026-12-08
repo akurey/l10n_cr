@@ -36,13 +36,18 @@ class AccountPaymentRegister(models.TransientModel):
                 payment.clave = response_json.get('clave')
                 payment.sequence = response_json.get('consecutivo')
 
-            if invoice.rep_string:
-                updated_rep_string_date = re.sub(r"<FechaEmision[^>]*>(.*?)</FechaEmision>", r"<FechaEmision>" + api_facturae.get_time_hacienda() + r"</FechaEmision>", invoice.rep_string)
+            rep_string = invoice.sudo().rep_string
+            if rep_string:
+                api_facturae.check_einvoice_sender(self.env)
+                updated_rep_string_date = re.sub(
+                    r"<FechaEmision[^>]*>(.*?)</FechaEmision>",
+                    r"<FechaEmision>" + api_facturae.get_time_hacienda() + r"</FechaEmision>", rep_string)
                 updated_rep_string_clave = re.sub(r"<Clave[^>]*>(.*?)</Clave>", r"<Clave>" + payment.clave + r"</Clave>", updated_rep_string_date)
                 updated_rep_string_sequence = re.sub(r"<NumeroConsecutivo[^>]*>(.*?)</NumeroConsecutivo>", r"<NumeroConsecutivo>" + payment.sequence + r"</NumeroConsecutivo>", updated_rep_string_clave)
 
                 xml_to_sign = str(updated_rep_string_sequence)
-                xml_firmado = api_facturae.sign_xml(invoice.company_id.signature, invoice.company_id.frm_pin, xml_to_sign)
+                xml_firmado = api_facturae.sign_xml(invoice.company_id.sudo().signature,
+                                                    invoice.company_id.sudo().frm_pin, xml_to_sign)
                 payment.fname_xml_comprobante = f"REP_{response_json.get('clave')}.xml"
                 self.env['ir.attachment'].sudo().create({
                     'name': payment.fname_xml_comprobante,
