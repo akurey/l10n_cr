@@ -4076,6 +4076,27 @@ msgstr ""
 "emitirla. Hacienda rechaza el documento sin él."
 
 #. module: cr_electronic_invoice
+#: model_terms:ir.ui.view,arch_db:web.external_layout_standard
+#: model_terms:ir.ui.view,arch_db:web.external_layout_boxed
+#: model_terms:ir.ui.view,arch_db:web.external_layout_bold
+#: model_terms:ir.ui.view,arch_db:web.external_layout_striped
+msgid "Phone:"
+msgstr "Teléfono:"
+
+#. module: cr_electronic_invoice
+#: model_terms:ir.ui.view,arch_db:web.external_layout_standard
+#: model_terms:ir.ui.view,arch_db:web.external_layout_boxed
+#: model_terms:ir.ui.view,arch_db:web.external_layout_bold
+#: model_terms:ir.ui.view,arch_db:web.external_layout_striped
+msgid "Email:"
+msgstr "Correo:"
+
+#. module: cr_electronic_invoice
+#: model_terms:ir.ui.view,arch_db:web.external_layout_striped
+msgid "Page:\n                        <span class=\"page\"/>\n                        of\n                        <span class=\"topage\"/>"
+msgstr "Página\n                        <span class=\"page\"/>\n                        de\n                        <span class=\"topage\"/>"
+
+#. module: cr_electronic_invoice
 #. odoo-python
 #: code:addons/cr_electronic_invoice/models/account_move.py:0
 msgid "The line \"%s\" pays with a gift card or eWallet: it is not a discount, and sending it in the electronic document is not supported."
