@@ -1168,9 +1168,14 @@ class AccountInvoiceElectronic(models.Model):
                 if not company.date_expiration_sign:
                     # the key or its PIN could not be read: once fixed in the company, they go out by themselves
                     told = invoices.filtered_domain([('einvoice_error_detail', '=', message)])
-                    (invoices - told).write({'einvoice_error_detail': message})
-                    if invoices and not told and invoices[0]._cr_einvoice_alerts_apply():
-                        invoices[0]._cr_einvoice_alert()
+                    try:
+                        with self.env.cr.savepoint():
+                            (invoices - told).write({'einvoice_error_detail': message})
+                            if invoices and not told and invoices[0]._cr_einvoice_alerts_apply():
+                                invoices[0]._cr_einvoice_alert()
+                    except Exception:
+                        # tried again on the next run; the other companies' documents still go out
+                        _logger.exception('E-INV CR - could not alert %s about its signing key', company.name)
                     continue
                 for inv in invoices:
                     inv.message_post(
@@ -1451,9 +1456,14 @@ class AccountInvoiceElectronic(models.Model):
                                 line["codigo"] = inv_line.product_id.default_code or ''
                                 line["codigoProducto"] = inv_line.product_id.code or ''
 
+                            # the line this one counts as: goods or service, and its unit
+                            as_line = inv_line
                             cabys = inv_line._cr_cabys_code()
                             if not cabys and inv.tipo_documento == 'NC':
-                                cabys = inv._cr_corrected_cabys(inv_line)
+                                lent = inv._cr_corrected_line(inv_line)
+                                if lent:
+                                    as_line, cabys = lent, lent._cr_cabys_code()
+                                    line["unidadMedida"] = lent.product_uom_id.code or 'Sp'
                             if not cabys:
                                 cabys_error_msg = _('Warning!.\nLine without CABYS code: %s') % inv_line.name
                                 continue
@@ -1570,8 +1580,8 @@ class AccountInvoiceElectronic(models.Model):
                             # has no such totals: there it stays taxed.
                             no_sujeto = inv.tipo_documento != 'FEE' and bool(taxes) and not _tax_exoneration and all(
                                 tax['codigo'] == '01' and tax['iva_tax_code'] == '01' for tax in taxes.values())
-                            if not inv_line.product_uom_id or \
-                                inv_line.product_id.type == 'service':
+                            if not as_line.product_uom_id or \
+                                as_line.product_id.type == 'service':
                                 if no_sujeto:
                                     total_servicio_no_sujeto += base_line
                                 elif taxes:
@@ -2160,19 +2170,27 @@ class AccountInvoiceElectronic(models.Model):
                 return True
         return False
 
-    def _cr_corrected_cabys(self, line):
-        """The CABYS of what a credit note corrects, for a line without one (an adjustment typed by hand): Hacienda
-        rejects a note without it. It is the code of the lines with the same taxes in the original document, when
-        they all have the same one; otherwise it is not guessed."""
+    def _cr_corrected_line(self, line):
+        """What a credit note line without CABYS corrects (an adjustment typed by hand), to take its code: Hacienda
+        rejects a note without it. A line of the original document with the same taxes, when all of those have the
+        same code. Nothing is guessed when one of them has none, or when the line's own product was sold there (it
+        had a code of its own then)."""
         self.ensure_one()
         original = self.reversed_entry_id or self.invoice_id
         refunded_product = self._iva_devuelto_product()
-        codes = {ln._cr_cabys_code() for ln in original.invoice_line_ids
-                 if ln.display_type == 'product' and ln.tax_ids == line.tax_ids and ln._cr_einvoice_has_amount()
-                 and not ln._cr_is_discount_line() and not ln._cr_is_downpayment_deduction()
-                 and ln.product_id != refunded_product and ln.product_id.categ_id.name != 'Otros Cargos'}
-        codes.discard('')
-        return codes.pop() if len(codes) == 1 else ''
+        sent = original.invoice_line_ids.filtered(
+            lambda ln: ln.display_type == 'product' and ln._cr_einvoice_has_amount()
+            and not ln._cr_is_discount_line() and not ln._cr_is_downpayment_deduction()
+            and ln.product_id != refunded_product and ln.product_id.categ_id.name != 'Otros Cargos')
+        lines = sent.filtered(lambda ln: ln.tax_ids == line.tax_ids)
+        if line.product_id and line.product_id in sent.product_id:
+            return lines.browse()
+        codes = {ln._cr_cabys_code() for ln in lines}
+        return lines[:1] if len(codes) == 1 and '' not in codes else lines.browse()
+
+    def _cr_corrected_cabys(self, line):
+        lent = self._cr_corrected_line(line)
+        return lent._cr_cabys_code() if lent else ''
 
     def _cr_einvoice_negative_lines(self, skip_downpayments=False):
         """Hacienda takes no negative line. A negative one (a promotion, a loyalty reward, a global discount) is

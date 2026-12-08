@@ -276,6 +276,27 @@ class TestNegativeLines(TransactionCase):
         self.assertEqual([node.text for node in self._nodes(xml, 'CodigoCABYS')],
                          [invoice.invoice_line_ids[0]._cr_cabys_code()])
 
+    def test_a_borrowed_cabys_adds_up_as_the_line_that_lends_it(self):
+        invoice, sent = self._send([self._line(1000)])
+        hand = Command.create({'name': "Ajuste a mano", 'quantity': 1, 'price_unit': 500,
+                               'tax_ids': invoice.invoice_line_ids[0].tax_ids.ids})
+        note, xml = self._send([hand], document='NC', reversed_entry_id=invoice.id)
+        self.assertTrue(xml is not None, note.einvoice_error_detail)
+        for total in ('TotalMercanciasGravadas', 'TotalServGravados'):
+            amounts = [sum(float(node.text) for node in self._nodes(doc, total)) for doc in (sent, xml)]
+            self.assertEqual(bool(amounts[0]), bool(amounts[1]), total)
+        self.assertEqual(self._nodes(xml, 'UnidadMedida')[0].text, self._nodes(sent, 'UnidadMedida')[0].text)
+
+    def test_a_product_that_lost_its_cabys_does_not_take_another_ones(self):
+        lost = self.env['product.product'].create({'name': "Servicio de prueba", 'type': 'service',
+                                                   'cabys_code': '6803000000000'})
+        invoice, __ = self._send([self._line(1000), self._line(1000, product=lost)])
+        lost.cabys_code = False
+        note, xml = self._send([self._line(1000), self._line(1000, product=lost)], document='NC',
+                               reversed_entry_id=invoice.id)
+        self.assertTrue(xml is None)
+        self.assertIn("CABYS", note.einvoice_error_detail)
+
     def test_a_credit_note_without_a_cabys_to_take_is_not_sent(self):
         plain = self.env['product.product'].create({'name': "Sin CABYS de prueba"})
         note, xml = self._send([self._line(1000), self._line(500, product=plain)], document='NC')
