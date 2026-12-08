@@ -55,14 +55,14 @@ class TestNegativeLines(TransactionCase):
         return Command.create({'product_id': product.id, 'name': product.name, 'price_unit': price,
                                'quantity': quantity, 'tax_ids': [Command.set(taxes.ids)], **values})
 
-    def _send(self, lines, document='FE'):
+    def _send(self, lines, document='FE', **values):
         """The invoice and the XML signed for it (None when it was not built); nothing reaches Hacienda."""
         consecutive = '002000010100000%05d' % next(SEQUENCE)
         invoice = self.env['account.move'].create({
             'move_type': 'out_refund' if document == 'NC' else 'out_invoice', 'partner_id': self.customer.id,
             'tipo_documento': document, 'invoice_date': '2026-11-28',
             'number_electronic': '506281126003101123456' + consecutive + '100000009',
-            'sequence': consecutive, 'invoice_line_ids': lines,
+            'sequence': consecutive, 'invoice_line_ids': lines, **values,
         })
         signed = []
 
@@ -268,15 +268,34 @@ class TestNegativeLines(TransactionCase):
         self.assertEqual([self._nodes(line, 'CodigoTarifaIVA')[0].text for line in lines], ['08', '10'])
         self.assertAlmostEqual(float(self._nodes(xml, 'TotalComprobante')[0].text), invoice.amount_total, delta=0.01)
 
-    def test_a_credit_note_keeps_a_line_without_cabys(self):
-        plain = self.env['product.product'].create({'name': "Sin CABYS de prueba"})
-        invoice, xml = self._send([self._line(1000), self._line(500, product=plain)], document='NC')
-        self.assertTrue(xml is not None, invoice.einvoice_error_detail)
-        self.assertEqual(len(self._nodes(xml, 'LineaDetalle')), 2)
-        self.assertEqual(len(self._nodes(xml, 'CodigoCABYS')), 1)
-        self.assertAlmostEqual(float(self._nodes(xml, 'TotalComprobante')[0].text), invoice.amount_total, delta=0.01)
+    def test_a_credit_note_takes_the_cabys_of_what_it_corrects(self):
+        invoice, __ = self._send([self._line(1000)])
+        plain = self.env['product.product'].create({'name': "Ajuste de prueba"})
+        note, xml = self._send([self._line(500, product=plain)], document='NC', reversed_entry_id=invoice.id)
+        self.assertTrue(xml is not None, note.einvoice_error_detail)
+        self.assertEqual([node.text for node in self._nodes(xml, 'CodigoCABYS')],
+                         [invoice.invoice_line_ids[0]._cr_cabys_code()])
 
-    # Sending is the work of whoever bills, who cannot read the key, its PIN or the Hacienda password.
+    def test_a_credit_note_without_a_cabys_to_take_is_not_sent(self):
+        plain = self.env['product.product'].create({'name': "Sin CABYS de prueba"})
+        note, xml = self._send([self._line(1000), self._line(500, product=plain)], document='NC')
+        self.assertTrue(xml is None)
+        self.assertIn("CABYS", note.einvoice_error_detail)
+
+    def test_a_key_that_could_not_be_read_leaves_the_documents_in_the_queue(self):
+        invoice, __ = self._send([self._line(1000)])
+        invoice.action_post()
+        self.env.invalidate_all()
+        invoice.write({'xml_comprobante': False, 'state_tributacion': False})
+        invoice.company_id.date_expiration_sign = False
+        invoice.company_id.einvoice_issue_email = 'facturacion@example.com'
+        Mail = self.env['mail.mail'].sudo()
+        before = Mail.search_count([('email_to', '=', 'facturacion@example.com')])
+        self.env['account.move']._send_invoices_to_hacienda(max_invoices=1000)
+        self.env['account.move']._send_invoices_to_hacienda(max_invoices=1000)
+        self.assertFalse(invoice.state_tributacion)
+        self.assertTrue(invoice.einvoice_error_detail)
+        self.assertEqual(Mail.search_count([('email_to', '=', 'facturacion@example.com')]), before + 1, "told once")
 
     def _biller(self):
         return self.env['res.users'].create({

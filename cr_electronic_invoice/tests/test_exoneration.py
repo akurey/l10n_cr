@@ -216,6 +216,42 @@ class TestExoneration(TransactionCase):
         self.assertTrue(wine.tax_ids.has_exoneration)
         self.assertEqual(reward.tax_ids, wine.tax_ids)
 
+    def test_updating_the_taxes_keeps_the_iva_of_a_discount_whose_product_has_none(self):
+        promo = self.env['product.product'].create(
+            {'name': "Promoción sin impuestos de prueba", 'type': 'service', 'taxes_id': [Command.clear()]})
+        invoice = self.env['account.move'].create({
+            'move_type': 'out_invoice', 'partner_id': self.customer.id, 'fiscal_position_id': self.position.id,
+            'invoice_line_ids': [
+                Command.create({'product_id': self.wine.id, 'price_unit': 1000, 'tax_ids': [Command.set(self.iva.ids)]}),
+                Command.create({'product_id': promo.id, 'price_unit': -100, 'tax_ids': [Command.set(self.iva.ids)]})]})
+        invoice.invoice_line_ids._compute_tax_ids()
+        wine, reward = invoice.invoice_line_ids
+        self.assertTrue(reward.tax_ids)
+        self.assertEqual(reward.tax_ids, wine.tax_ids)
+
+    def test_a_final_invoice_with_a_down_payment_and_its_credit_note_are_posted(self):
+        half = self._exonerated(WINE)
+        advance = self.env['product.product'].create({'name': "Anticipo de prueba", 'type': 'service'})
+        lines = [
+            Command.create({'product_id': self.wine.id, 'price_unit': 1000, 'tax_ids': [Command.set(half.ids)]}),
+            Command.create({'product_id': advance.id, 'price_unit': 300, 'quantity': -1, 'is_downpayment': True,
+                            'tax_ids': [Command.set(half.ids)]})]
+        invoice = self.env['account.move'].new({
+            'move_type': 'out_invoice', 'partner_id': self.customer.id, 'fiscal_position_id': self.position.id,
+            'invoice_line_ids': lines})
+        self.assertEqual(invoice._cr_exoneration_problems(), [])
+        refund = self.env['account.move'].new({
+            'move_type': 'out_refund', 'partner_id': self.customer.id, 'fiscal_position_id': self.position.id,
+            'reversed_entry_id': invoice, 'invoice_line_ids': lines})
+        self.assertEqual(refund._cr_exoneration_problems(), [])
+        # the down payment does not hide a discount that cannot be sent
+        promo = self.env['product.product'].create({'name': "Promoción de prueba", 'type': 'service'})
+        invoice = self.env['account.move'].new({
+            'move_type': 'out_invoice', 'partner_id': self.customer.id, 'fiscal_position_id': self.position.id,
+            'invoice_line_ids': [*lines, Command.create({
+                'product_id': promo.id, 'price_unit': -5000, 'tax_ids': [Command.set(half.ids)]})]})
+        self.assertEqual(len(invoice._cr_exoneration_problems()), 1)
+
     def test_a_credit_note_of_its_own_follows_the_current_authorization(self):
         problems = self._refund([(self.delivery, self._exonerated(WINE))]).with_context(
             lang='en_US')._cr_exoneration_problems()

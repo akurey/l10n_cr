@@ -87,14 +87,22 @@ class InvoiceLineElectronic(models.Model):
         self.ensure_one()
         return bool(self.quantity and round(self.price_unit, 5))
 
+    def _cr_is_downpayment_deduction(self):
+        """The line of a final invoice (or of its credit note) that takes back a down payment."""
+        self.ensure_one()
+        return bool(self.is_downpayment and self.quantity * self.price_unit < 0)
+
     def _get_computed_taxes(self):
         """With the exoneration fiscal position, the IVA of each line follows the customer's authorization: its
         percentage, and only on its CABYS codes."""
         taxes = super()._get_computed_taxes()
         move = self.move_id
-        if taxes and move.is_sale_document(include_receipts=True) and move.show_exoneration:
+        if move.is_sale_document(include_receipts=True) and move.show_exoneration:
+            # also when its product has no taxes: it keeps those of the lines it discounts
             if self.display_type == 'product' and self._cr_is_discount_line():
                 return self._cr_discounted_taxes(taxes)
+            if not taxes:
+                return taxes
             taxes = taxes._cr_exonerated_for(move.partner_id, self._cr_cabys_code(), move.fiscal_position_id)
         return taxes
 
@@ -363,7 +371,8 @@ class AccountInvoiceElectronic(models.Model):
         a sale order, or set before the authorization was filled in). Hacienda would get a wrong document."""
         self.ensure_one()
         # a discount has no CABYS to check: what it needs is lines with its taxes, said before posting
-        discount_error = self._cr_einvoice_negative_lines()[2]
+        # a down payment is not a discount: posting is not stopped for it (the sending says what it cannot send)
+        discount_error = self._cr_einvoice_negative_lines(skip_downpayments=True)[2]
         problems = [discount_error] if discount_error else []
         if self.reversed_entry_id:
             return problems + self._cr_reversal_exoneration_problems()
@@ -377,7 +386,7 @@ class AccountInvoiceElectronic(models.Model):
         update = _('choose the fiscal position again and press «Update Taxes and Accounts».')
         for line in self.invoice_line_ids.filtered(
                 lambda ln: ln.display_type == 'product' and ln._cr_einvoice_has_amount()
-                and not ln._cr_is_discount_line()):
+                and not ln._cr_is_discount_line() and not ln._cr_is_downpayment_deduction()):
             cabys = line._cr_cabys_code()
             if cabys in authorized and line.tax_ids.filtered(
                     lambda t: t.tax_code == '01' and t.amount and not t.has_exoneration):
@@ -430,12 +439,14 @@ class AccountInvoiceElectronic(models.Model):
 
         given = {}  # CABYS -> the IVA taxes of each of the invoice's lines with it
         for line in invoice.invoice_line_ids.filtered(
-                lambda ln: ln.display_type == 'product' and not ln._cr_is_discount_line()):
+                lambda ln: ln.display_type == 'product' and not ln._cr_is_discount_line()
+                and not ln._cr_is_downpayment_deduction()):
             given.setdefault(line._cr_cabys_code(), []).append(iva_of(line))
         problems = []
         for line in self.invoice_line_ids.filtered(
-                lambda ln: ln.display_type == 'product' and not ln._cr_is_discount_line()):
-            options = given.get(line._cr_cabys_code(), [])
+                lambda ln: ln.display_type == 'product' and not ln._cr_is_discount_line()
+                and not ln._cr_is_downpayment_deduction()):
+            options = given.get(line._cr_cabys_code() or self._cr_corrected_cabys(line), [])
             expected = self.env['account.tax'].union(*options).filtered('has_exoneration')
             iva = iva_of(line)
             exonerated = iva.filtered('has_exoneration')
@@ -1154,6 +1165,13 @@ class AccountInvoiceElectronic(models.Model):
                 self.with_company(company).generate_and_send_invoices(invoices)
             else:
                 message = company.get_message_to_send()
+                if not company.date_expiration_sign:
+                    # the key or its PIN could not be read: once fixed in the company, they go out by themselves
+                    told = invoices.filtered_domain([('einvoice_error_detail', '=', message)])
+                    (invoices - told).write({'einvoice_error_detail': message})
+                    if invoices and not told and invoices[0]._cr_einvoice_alerts_apply():
+                        invoices[0]._cr_einvoice_alert()
+                    continue
                 for inv in invoices:
                     inv.message_post(
                         body=message,
@@ -1433,16 +1451,13 @@ class AccountInvoiceElectronic(models.Model):
                                 line["codigo"] = inv_line.product_id.default_code or ''
                                 line["codigoProducto"] = inv_line.product_id.code or ''
 
-                                if inv_line.product_id.cabys_code:
-                                    line["codigoCabys"] = inv_line.product_id.cabys_code
-                                elif inv_line.product_id.categ_id and inv_line.product_id.categ_id.cabys_code:
-                                    line["codigoCabys"] = inv_line.product_id.categ_id.cabys_code
-                                elif inv.tipo_documento != 'NC':
-                                    cabys_error_msg = _('Warning!.\nLine without CABYS code: %s') % inv_line.name
-                                    continue
-                            elif inv.tipo_documento != 'NC':
+                            cabys = inv_line._cr_cabys_code()
+                            if not cabys and inv.tipo_documento == 'NC':
+                                cabys = inv._cr_corrected_cabys(inv_line)
+                            if not cabys:
                                 cabys_error_msg = _('Warning!.\nLine without CABYS code: %s') % inv_line.name
                                 continue
+                            line["codigoCabys"] = cabys
 
                             if inv.tipo_documento == 'FEE' and inv_line.tariff_head:
                                 line["partidaArancelaria"] = inv_line.tariff_head
@@ -1791,6 +1806,8 @@ class AccountInvoiceElectronic(models.Model):
             todo = _('Fix the cause and press "Retry Sending" on the document.')
         if self.tipo_documento == 'FEC':
             todo = _('Fix the cause and press "Send FEC" on the document.')
+        elif not self.state_tributacion:
+            todo = _('Fix the cause: the document stays in the queue and is sent automatically.')
         return {
             'subject': subject,
             'todo': todo,
@@ -2143,7 +2160,21 @@ class AccountInvoiceElectronic(models.Model):
                 return True
         return False
 
-    def _cr_einvoice_negative_lines(self):
+    def _cr_corrected_cabys(self, line):
+        """The CABYS of what a credit note corrects, for a line without one (an adjustment typed by hand): Hacienda
+        rejects a note without it. It is the code of the lines with the same taxes in the original document, when
+        they all have the same one; otherwise it is not guessed."""
+        self.ensure_one()
+        original = self.reversed_entry_id or self.invoice_id
+        refunded_product = self._iva_devuelto_product()
+        codes = {ln._cr_cabys_code() for ln in original.invoice_line_ids
+                 if ln.display_type == 'product' and ln.tax_ids == line.tax_ids and ln._cr_einvoice_has_amount()
+                 and not ln._cr_is_discount_line() and not ln._cr_is_downpayment_deduction()
+                 and ln.product_id != refunded_product and ln.product_id.categ_id.name != 'Otros Cargos'}
+        codes.discard('')
+        return codes.pop() if len(codes) == 1 else ''
+
+    def _cr_einvoice_negative_lines(self, skip_downpayments=False):
         """Hacienda takes no negative line. A negative one (a promotion, a loyalty reward, a global discount) is
         sent as a commercial discount (07) of the positive lines with the same taxes, shared by their amounts, so
         the total and the VAT of the document are those of the invoice, and the accounting entry does not change.
@@ -2161,6 +2192,8 @@ class AccountInvoiceElectronic(models.Model):
             product = line.product_id
             if line.display_type != 'product' or not line._cr_einvoice_has_amount() or (
                     product and (product == refunded_product or product.categ_id.name == 'Otros Cargos')):
+                continue
+            if skip_downpayments and line._cr_is_downpayment_deduction():
                 continue
             price = line.tax_ids.compute_all(
                 line.price_unit, currency, 1, product=product, partner=self.partner_id)['total_excluded']
