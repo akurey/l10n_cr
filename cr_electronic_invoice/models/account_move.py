@@ -1553,7 +1553,8 @@ class AccountInvoiceElectronic(models.Model):
                                     line["codigoDescuentoOTRO"] = inv_line.other_discount_code
                                     line["naturalezaDescuento"] = inv_line.other_discount_code
                                 else:
-                                    line["naturalezaDescuento"] = inv_line.discount_code_id.name or DEFAULT_DISCOUNT_NATURE
+                                    line["naturalezaDescuento"] = (
+                                        inv_line.discount_code_id.name or DEFAULT_DISCOUNT_NATURE)
                                 line["porcentajeDescuento"] = inv_line.discount or 0.0
 
                             if shared:
@@ -2308,14 +2309,16 @@ class AccountInvoiceElectronic(models.Model):
                 positive[taxes].append((line.id, amount))
                 continue
             if product and product in payment_products:
-                return {}, set(), self.env._('The line "%s" pays with a gift card or eWallet: it is not a discount, and '
-                                    'sending it in the electronic document is not supported.', line.name)
+                return {}, set(), self.env._(
+                    'The line "%s" pays with a gift card or eWallet: it is not a discount, and sending it in the '
+                    'electronic document is not supported.', line.name)
             if line.is_downpayment:
-                return {}, set(), self.env._('The line "%s" deducts a down payment: it is not a discount, and sending it in '
-                                    'the electronic document is not supported.', line.name)
+                return {}, set(), self.env._(
+                    'The line "%s" deducts a down payment: it is not a discount, and sending it in the electronic '
+                    'document is not supported.', line.name)
             if line.quantity < 0:
-                return {}, set(), self.env._('The line "%s" has a negative quantity: a return needs its own credit note.',
-                                    line.name)
+                return {}, set(), self.env._(
+                    'The line "%s" has a negative quantity: a return needs its own credit note.', line.name)
             negative[taxes] -= amount
             names[taxes].append(line.name or '')
             negative_ids.add(line.id)
@@ -2324,8 +2327,9 @@ class AccountInvoiceElectronic(models.Model):
         for taxes, amount in negative.items():
             targets = [(line_id, value) for line_id, value in positive.get(taxes, []) if value > 0]
             available = sum(value for _line_id, value in targets)
-            # The price without taxes is rounded per unit, so a 100 % promotion may exceed them by some cents
-            tolerance = currency.rounding * (units[taxes] + 1)
+            # The price without taxes is rounded per unit (at most half a rounding each, in the currency of the
+            # invoice), so a 100 % promotion may exceed the other lines by that much
+            tolerance = currency.rounding * (units[taxes] / 2 + 1)
             if amount - available > tolerance:
                 return {}, set(), self.env._(
                     'The discount "%(name)s" cannot be sent: %(amount)s without taxes, but the lines with the same '
