@@ -159,9 +159,7 @@ class CompanyElectronic(models.Model):
         new_comp_id = super().create(vals)
         # new_comp = self.browse(new_comp_id)
         new_comp_id.try_create_configuration_sequences()
-        for company, values in zip(new_comp_id.sudo(), vals if isinstance(vals, list) else [vals]):
-            if company.signature:
-                company._cr_set_key_expiration(keep='date_expiration_sign' in values)
+        new_comp_id.sudo().filtered('signature')._cr_set_key_expiration()
         return new_comp_id
 
     def write(self, vals):
