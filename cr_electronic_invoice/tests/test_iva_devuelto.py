@@ -94,6 +94,7 @@ class TestIvaDevuelto(TransactionCase):
         promo = self.env['product.product'].create({'name': 'Promoción', 'type': 'service'})
         # 10 % of the two 4 % lines, as a loyalty reward writes it
         invoice.write({'invoice_line_ids': [Command.create(
-            {'product_id': promo.id, 'quantity': 1, 'price_unit': -6000.0, 'tax_ids': [Command.set(self.tax_4.ids)]})]})
+            {'product_id': promo.id, 'quantity': 1, 'price_unit': -6000.0,
+             'tax_ids': [Command.set(self.tax_4.ids)]})]})
         invoice._update_iva_devuelto_line()
         self.assertAlmostEqual(self._refund_lines(invoice).price_unit, -1800.0)

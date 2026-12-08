@@ -27,6 +27,9 @@ class TestNegativeLines(TransactionCase):
         # the amounts of these tests are in colones, whatever the currency of the database is
         cls.crc = cls.env.ref('base.CRC')
         cls.crc.active = True
+        if company.currency_id != cls.crc:  # an invoice in another currency is only posted with an exchange rate
+            cls.env['res.currency.rate'].create(
+                {'currency_id': cls.crc.id, 'company_id': company.id, 'name': '2026-01-01', 'rate': 500})
         group = cls.env['account.tax.group'].create(
             {'name': "IVA de prueba", 'company_id': company.id, 'country_id': cr.id})
         values = {'type_tax_use': 'sale', 'tax_code': '01', 'tax_group_id': group.id, 'company_id': company.id,
@@ -230,10 +233,11 @@ class TestNegativeLines(TransactionCase):
         self._check_only_the_paid_line(invoice, xml)
 
     def test_a_document_with_nothing_to_charge_says_why_it_is_not_sent(self):
+        self.env = self.env(context=dict(self.env.context, lang='en_US'))  # the reason is kept as it was written
         invoice, xml = self._send([self._free()])
         self.assertIsNone(xml)
         self.assertEqual(invoice.state_tributacion, 'error')
-        self.assertIn('detail', invoice.with_context(lang='en_US').einvoice_error_detail.lower())
+        self.assertIn('detail', invoice.einvoice_error_detail.lower())
 
     def test_retry_sends_a_stuck_document_without_the_free_line(self):
         invoice, __ = self._send([self._line(1000), self._free()])
