@@ -4125,3 +4125,50 @@ msgstr "Solo un administrador puede probar la conexión con Hacienda."
 #, python-format
 msgid "Fix the cause: the document stays in the queue and is sent automatically."
 msgstr "Corrija la causa: el documento sigue en la cola y se envía solo."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+#, python-format
+msgid "%s is at Hacienda (accepted or being processed): it cannot be cancelled or set back to draft. To correct it, issue a debit note."
+msgstr "%s está en Hacienda (aceptado o en proceso): no se puede cancelar ni pasar a borrador. Para corregirlo, emita una nota de débito."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+#, python-format
+msgid "%s is at Hacienda (accepted or being processed): it cannot be cancelled or set back to draft. To correct it, issue a credit note."
+msgstr "%s está en Hacienda (aceptado o en proceso): no se puede cancelar ni pasar a borrador. Para corregirlo, emita una nota de crédito."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+#, python-format
+msgid "Nothing to fix here: it keeps being checked. If it does not change, ask Hacienda."
+msgstr "No hay nada que corregir aquí: se sigue consultando. Si no cambia, consulte a Hacienda."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+#, python-format
+msgid "%s is at Hacienda (accepted or being processed): it cannot be cancelled or set back to draft."
+msgstr "%s está en Hacienda (aceptado o en proceso): no se puede cancelar ni pasar a borrador."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+#, python-format
+msgid "Hacienda is still processing the electronic document %s"
+msgstr "Hacienda sigue procesando el comprobante electrónico %s"
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "The query to Hacienda keeps failing: %s"
+msgstr "La consulta a Hacienda sigue fallando: %s"
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "Hacienda answers without a state after %s checks."
+msgstr "Hacienda responde sin un estado después de %s consultas."
