@@ -415,13 +415,15 @@ class TestNegativeLines(TransactionCase):
     def test_the_codes_a_negative_line_cannot_carry(self):
         """A bonus is sent as a commercial discount; 99 needs its text, which is sent escaped."""
         bonus = self.env['discount.code'].search([('code', '=', '03')], limit=1)
-        invoice, xml = self._send([self._line(11300), self._line(-1130, product=self.promo, discount_code_id=bonus.id)])
+        discount = self._line(-1130, product=self.promo, discount_code_id=bonus.id)
+        invoice, xml = self._send([self._line(11300), discount])
         self.assertEqual([code for code, _amount in self._discounts(self._nodes(xml, 'LineaDetalle')[0])], ['07'])
         other = self.env['discount.code'].search([('code', '=', '99')], limit=1)
         invoice, xml = self._send([self._line(11300), self._line(
             -1130, product=self.promo, discount_code_id=other.id, other_discount_code="Promo vinos & quesos")])
         self.assertEqual([code for code, _amount in self._discounts(self._nodes(xml, 'LineaDetalle')[0])], ['99'])
         self._assert_adds_up(invoice, xml)
-        invoice, xml = self._send([self._line(11300), self._line(-1130, product=self.promo, discount_code_id=other.id)])
+        discount = self._line(-1130, product=self.promo, discount_code_id=other.id)
+        invoice, xml = self._send([self._line(11300), discount])
         self.assertIsNone(xml)
         self.assertIn('99', invoice.einvoice_error_detail)
