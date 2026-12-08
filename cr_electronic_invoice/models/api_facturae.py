@@ -617,6 +617,12 @@ def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
                 if v.get("naturalezaDescuento"):
                     sb.append("<NaturalezaDescuento>" + str(v["naturalezaDescuento"]) + "</NaturalezaDescuento>")
                 sb.append("</Descuento>")
+            for extra in v.get("descuentosAdicionales", []):
+                sb.append("<Descuento>")
+                sb.append("<MontoDescuento>" + str(extra["montoDescuento"]) + "</MontoDescuento>")
+                sb.append("<CodigoDescuento>" + extra["codigoDescuento"] + "</CodigoDescuento>")
+                sb.append("<NaturalezaDescuento>" + extra["naturalezaDescuento"] + "</NaturalezaDescuento>")
+                sb.append("</Descuento>")
 
             sb.append('<SubTotal>' + str(v['subtotal']) + '</SubTotal>')
 
@@ -1573,8 +1579,10 @@ def load_xml_data(invoice, load_lines, account_id, product_id=False, analytic_ac
             if total_amount > 0:
                 discount_node = line.xpath("inv:Descuento", namespaces=namespaces)
                 if discount_node:
-                    discount_amount_node = discount_node[0].xpath("inv:MontoDescuento", namespaces=namespaces)[0]
-                    discount_amount = float(discount_amount_node.text or "0.0")
+                    # a line may carry several discounts: their sum, with the code of the first
+                    discount_amount = sum(
+                        float(node.xpath("inv:MontoDescuento", namespaces=namespaces)[0].text or "0.0")
+                        for node in discount_node)
                     discount_percentage = discount_amount / total_amount * 100
                     if discount_node[0].xpath("inv:NaturalezaDescuento", namespaces=namespaces):
                         discount_note = discount_node[0].xpath("inv:NaturalezaDescuento", namespaces=namespaces)[0].text
