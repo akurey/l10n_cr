@@ -700,6 +700,7 @@ class AccountInvoiceElectronic(models.Model):
             self, load_lines, account, product, analytic_account)
 
     def action_send_mrs_to_hacienda(self):
+        api_facturae.check_einvoice_sender(self.env)
         if self.state_invoice_partner:
             self.state_tributacion = False
             self.send_mrs_to_hacienda()
@@ -707,6 +708,7 @@ class AccountInvoiceElectronic(models.Model):
             raise UserError(_('You must select the aceptance state: Accepted, Parcial Accepted or Rejected'))
 
     def send_mrs_to_hacienda(self):
+        api_facturae.check_einvoice_sender(self.env)
         for inv in self:
             if inv.company_id.frm_ws_ambiente == 'disabled':
                 continue
@@ -1064,6 +1066,7 @@ class AccountInvoiceElectronic(models.Model):
                 continue
 
     def action_check_hacienda(self):
+        api_facturae.check_einvoice_sender(self.env)
         if self.company_id.frm_ws_ambiente != 'disabled':
             for inv in self:
                 token_m_h = api_facturae.get_token_hacienda(inv, inv.company_id.frm_ws_ambiente)
@@ -1097,6 +1100,7 @@ class AccountInvoiceElectronic(models.Model):
             inv.send_mrs_to_hacienda()
 
     def action_create_fec(self):
+        api_facturae.check_einvoice_sender(self.env)
         if not self.company_id.frm_ws_ambiente == 'disabled':
             self.generate_and_send_invoices(self)
         else:
@@ -1131,6 +1135,7 @@ class AccountInvoiceElectronic(models.Model):
         _logger.info('E-INV CR - _send_invoices_to_hacienda - Completed Successfully')
 
     def generate_and_send_invoice(self):
+        api_facturae.check_einvoice_sender(self.env)
         days_left = self.company_id.get_days_left()
         if days_left >= 0:
             self.generate_and_send_invoices(self)
@@ -1143,6 +1148,7 @@ class AccountInvoiceElectronic(models.Model):
         _logger.info('E-INV CR - _send_invoices_to_hacienda - Completed Successfully')
 
     def generate_and_send_invoices(self, invoices):
+        api_facturae.check_einvoice_sender(self.env)
         def cleanhtml(raw_html):
             CLEANR = re.compile('<.*?>') 
             cleantext = re.sub(CLEANR, '', raw_html)
@@ -1808,6 +1814,7 @@ class AccountInvoiceElectronic(models.Model):
 
     def action_cr_einvoice_retry(self):
         """Retry Sending, for a document in 'error' once its cause is fixed."""
+        api_facturae.check_einvoice_sender(self.env)
         for inv in self.filtered(lambda m: m.state_tributacion == 'error'):
             if inv.xml_comprobante and inv.number_electronic:
                 # Raises (and tells the user) when Hacienda cannot be reached: nothing changes then.
@@ -1843,6 +1850,7 @@ class AccountInvoiceElectronic(models.Model):
         """Issue Replacement, for a document Hacienda rejected: the same document gets a new consecutive and
         key, refers to the rejected key with code 16 ("Sustituye comprobante electrónico rechazado") and is
         sent again. The rejected XMLs stay in the chatter."""
+        api_facturae.check_einvoice_sender(self.env)
         reference_code = self.env.ref('cr_electronic_invoice.ReferenceCode_16')
         for inv in self.filtered(lambda m: m.state_tributacion == 'rechazado'
                                  and m.move_type in ('out_invoice', 'out_refund')):
@@ -2238,6 +2246,13 @@ class AccountInvoiceElectronic(models.Model):
             move_vals['move_type'] = type_override
             move_vals.pop('type_override')
         return move_vals
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        moves = super().create(vals_list)
+        # the receipt text is signed with the company's key: a user's default value must not fill it
+        moves.sudo().filtered('rep_string').rep_string = False
+        return moves
 
     def create_partner_from_xml(self):
         if not self.partner_id and self.xml_supplier_approval:

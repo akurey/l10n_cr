@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.serialization import pkcs12 as crypto_pkcs12
 from cryptography.hazmat.backends import default_backend
 
 from odoo import _, tools
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from xml.sax.saxutils import escape
 from ..xades.context2 import XAdESContext2, PolicyId2, create_xades_epes_signature
 
@@ -193,6 +193,13 @@ last_tokens_expire = {}
 last_tokens_refresh = {}
 
 
+def check_einvoice_sender(env):
+    """Signing with the company's key and talking to Hacienda is for who bills (or an administrator). The scheduled
+    sending, and what the website or a point of sale send through it, run as the system."""
+    if not (env.su or env.user.has_group('account.group_account_invoice') or env.user.has_group('base.group_system')):
+        raise AccessError(_('Only users who invoice may sign electronic documents and send them to Hacienda.'))
+
+
 def get_token_hacienda(inv, tipo_ambiente):
     global last_tokens
     global last_tokens_time
@@ -204,6 +211,7 @@ def get_token_hacienda(inv, tipo_ambiente):
     # token obtained under one environment/credentials would be reused after
     # the user switches environment or fixes the username/password, sending
     # documents with a token that doesn't match where they're being sent.
+    check_einvoice_sender(inv.env)
     # sudo: the password is for administrators to read, and for whoever sends a document to log in with
     password = inv.company_id.sudo().frm_ws_password
     key = (inv.company_id.id, tipo_ambiente, inv.company_id.frm_ws_identificador, password)

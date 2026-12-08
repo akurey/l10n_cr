@@ -38,6 +38,7 @@ class AccountPaymentRegister(models.TransientModel):
 
             rep_string = invoice.sudo().rep_string
             if rep_string:
+                api_facturae.check_einvoice_sender(self.env)
                 updated_rep_string_date = re.sub(r"<FechaEmision[^>]*>(.*?)</FechaEmision>", r"<FechaEmision>" + api_facturae.get_time_hacienda() + r"</FechaEmision>", rep_string)
                 updated_rep_string_clave = re.sub(r"<Clave[^>]*>(.*?)</Clave>", r"<Clave>" + payment.clave + r"</Clave>", updated_rep_string_date)
                 updated_rep_string_sequence = re.sub(r"<NumeroConsecutivo[^>]*>(.*?)</NumeroConsecutivo>", r"<NumeroConsecutivo>" + payment.sequence + r"</NumeroConsecutivo>", updated_rep_string_clave)

@@ -639,7 +639,7 @@ class PosOrder(models.Model):
                     fecha_emision_referencia, codigo_referencia, razon_referencia)
                 xml_to_sign = str(xml_string_builder)
                 xml_firmado = api_facturae.sign_xml(
-                    doc.company_id.sudo().signature, doc.company_id.sudo().frm_pin, xml_to_sign)
+                    doc.company_id.signature, doc.company_id.frm_pin, xml_to_sign)
                 doc.fname_xml_comprobante = doc.tipo_documento + '_' + doc_name + '.xml'
                 doc.xml_comprobante = base64.encodestring(xml_firmado)
                 _logger.info('E-INV CR - SIGNED XML:%s', doc.fname_xml_comprobante)
