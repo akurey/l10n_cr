@@ -934,8 +934,9 @@ class AccountInvoiceElectronic(models.Model):
                                     status = response_json['status']
 
                                     if status == 200:
+                                        # Without a state yet it stays as sent: Hacienda has it
                                         inv.state_tributacion = response_json.get(
-                                            'ind-estado')
+                                            'ind-estado') or 'procesando'
                                         # inv.xml_respuesta_tributacion = response_json.get('respuesta-xml')
                                         inv.fname_xml_respuesta_tributacion = 'ACH_' + \
                                                                               inv.number_electronic + '-' + \
@@ -1042,7 +1043,10 @@ class AccountInvoiceElectronic(models.Model):
                     estado_m_h = response_json.get('ind-estado')
                     _logger.info('E-INV CR - Document Status: %s', estado_m_h)
                     if not estado_m_h:
-                        if i.state_tributacion in EINVOICE_IN_PROCESS_STATES:
+                        if i.state_tributacion in ('ne', 'error'):
+                            # Hacienda has it after all: it can no longer be treated as never received
+                            i.write({'state_tributacion': 'procesando', 'error_count': 0, 'einvoice_check_count': 0})
+                        elif i.state_tributacion in EINVOICE_IN_PROCESS_STATES:
                             i.einvoice_check_count += 1
                             if i.einvoice_check_count >= MAX_SEND_ATTEMPTS and not i.einvoice_error_detail:
                                 i._cr_einvoice_tell_still_processing(_(
@@ -1053,10 +1057,20 @@ class AccountInvoiceElectronic(models.Model):
                     _logger.warning('E-INV CR - Document: %s not found in Hacienda. Status: %s',
                                     i.number_electronic, estado_m_h)
                     if i.state_tributacion not in EINVOICE_IN_PROCESS_STATES:
-                        i.state_tributacion = 'ne'
+                        # A send that failed stays in 'error', where it can be sent again
+                        if i.state_tributacion != 'error':
+                            i.state_tributacion = 'ne'
                         continue
                     # Hacienda took it and does not list it yet
                     estado_m_h = 'procesando'
+                elif status in api_facturae.QUERY_NOT_ANSWERED:
+                    # Nothing about the document: it keeps its state, and the company is told when it goes on
+                    if i.state_tributacion in EINVOICE_IN_PROCESS_STATES:
+                        i.einvoice_check_count += 1
+                        if i.einvoice_check_count >= MAX_SEND_ATTEMPTS and not i.einvoice_error_detail:
+                            i._cr_einvoice_tell_still_processing(_(
+                                'The query to Hacienda keeps failing: %s', response_json.get('text')))
+                    continue
                 else:
                     _logger.error('E-INV CR - Unexpected error in query Hacienda - Aborting')
                     return

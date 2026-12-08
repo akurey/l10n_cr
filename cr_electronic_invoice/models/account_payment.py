@@ -42,7 +42,8 @@ class AccountPayment(models.Model):
         response_json_consulta_clave = api_facturae.consulta_clave(self.clave, token_m_h, self.move_id.company_id.frm_ws_ambiente)
                 
         estado_m_h = response_json_consulta_clave.get('ind-estado')
-        self.state_tributacion = estado_m_h
+        if estado_m_h:  # a query that was not answered says nothing: the state stays
+            self.state_tributacion = estado_m_h
         
         api_facturae.store_hacienda_answer(self, response_json_consulta_clave.get('respuesta-xml'), key=self.clave)
         

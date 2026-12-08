@@ -1234,6 +1234,11 @@ class StringBuilder:
         return self._file_str.getvalue()
 
 
+# The query itself was not answered (session expired, not allowed, slow, too many requests): none of these
+# says whether Hacienda has the document.
+QUERY_NOT_ANSWERED = (401, 403, 408, 429)
+
+
 def consulta_clave(clave, token, tipo_ambiente):
     endpoint = fe_enums.UrlHaciendaRecepcion[tipo_ambiente] + clave
 
@@ -1255,7 +1260,7 @@ def consulta_clave(clave, token, tipo_ambiente):
         response_json = {'status': 200,
                          'ind-estado': response.json().get('ind-estado'),
                          'respuesta-xml': response.json().get('respuesta-xml')}
-    elif 400 <= response.status_code <= 499:
+    elif 400 <= response.status_code <= 499 and response.status_code not in QUERY_NOT_ANSWERED:
         _logger.error('FECR - 400 - consulta_clave failed.  error: %s reason: %s',
                       response.status_code, response.reason)
         response_json = {'status': 400, 'ind-estado': 'error'}
@@ -1329,8 +1334,8 @@ def consulta_documentos(self, inv, env, token_m_h, date_cr, xml_firmado):
         _logger.warning('E-INV CR - Hacienda gave no state for %s: %s', clave, response_json.get('status'))
         return
 
-    if response_json.get('status') == 400 and inv.state_tributacion in ('aceptado', 'rechazado', 'recibido', 'procesando'):
-        # The query was refused (not listed yet, or the session expired): that is no news about a document they hold
+    if response_json.get('status') == 400:
+        # Hacienda refused the query (the document is not listed): that is no news about it, whatever its state
         _logger.warning('E-INV CR - %s keeps its state: Hacienda refused the query', clave)
         return
 
