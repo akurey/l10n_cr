@@ -303,7 +303,7 @@ class AccountInvoiceElectronic(models.Model):
     # akcr's IVA report reads it to classify lines as goods or services.
     economic_activity_id = fields.Many2one(
         "economic.activity", string="Issuer Economic Activity", context={'active_test': False},
-        compute='_compute_economic_activity_id', store=True, readonly=False)
+        compute='_compute_economic_activity_id', store=True, readonly=False, copy=True)
 
     economic_activities_ids = fields.Many2many('economic.activity', string='Economic activities',
                                                compute='_compute_economic_activities', context={'active_test': False})
