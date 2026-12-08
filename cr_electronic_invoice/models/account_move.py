@@ -2,6 +2,7 @@ import base64
 import datetime
 import logging
 import re
+from collections import defaultdict
 from xml.sax.saxutils import escape
 import pytz
 from lxml import etree
@@ -23,6 +24,7 @@ _logger = logging.getLogger(__name__)
 
 # Discount code (CodigoDescuento) sent when the line has none: "Descuento Comercial".
 DEFAULT_DISCOUNT_CODE = '07'
+DEFAULT_DISCOUNT_NATURE = 'Descuento Comercial'
 
 EXONERATION_FISCAL_POSITION = "Exonerado 13%"
 # Authorization types whose exoneration cites the article and clause of the law (Articulo and Inciso in the XML,
@@ -1184,6 +1186,11 @@ class AccountInvoiceElectronic(models.Model):
                             'without it.'))
                         continue
 
+                    shared_discounts, negative_ids, negative_error = inv._cr_einvoice_negative_lines()
+                    if negative_error:
+                        inv._cr_einvoice_fail(negative_error)
+                        continue
+
                     if inv.tipo_documento == 'FEC' and inv.state_tributacion == 'rechazado':
                         msg_body = _('Another FEC is being sent because the previous one was rejected by Hacienda. ')
                         msg_body += _('Attached the previous XMLs. Previous key: ')
@@ -1306,6 +1313,8 @@ class AccountInvoiceElectronic(models.Model):
                     for inv_line in inv.invoice_line_ids:
                         if inv_line.display_type not in ('products'):  # skip sections and notes
                             continue
+                        if inv_line.id in negative_ids:  # sent as a discount of the positive lines
+                            continue
 
                         # Revisamos si está línea es de Otros Cargos
                         if inv_line.product_id and inv_line.product_id == inv._iva_devuelto_product():
@@ -1346,7 +1355,8 @@ class AccountInvoiceElectronic(models.Model):
                                 price_unit * quantity * inv_line.discount / 100.0,
                                 5) or 0.0
 
-                            subtotal_line = round(base_line - descuento, 5)
+                            shared = shared_discounts.get(inv_line.id, 0.0)
+                            subtotal_line = round(base_line - descuento - shared, 5)
 
                             detalle_linea = (inv_line.name or '')[:160].replace('"', '')
 
@@ -1382,16 +1392,31 @@ class AccountInvoiceElectronic(models.Model):
                             if inv_line.discount and price_unit > 0:
                                 total_descuento += descuento
                                 line["montoDescuento"] = descuento
-                                # Without a code, a discount is a commercial one (07). It used to be
-                                # 01 "Descuento por regalía", which Hacienda only accepts as a 100%
-                                # discount (-518), so every partial discount without a code failed.
+                                # Without a code, a discount is a commercial one (07), also on a whole line: 01
+                                # "Descuento por regalía" is only for a 100 % discount (-518) and then Hacienda
+                                # wants the VAT of the full amount, assumed by the issuer (-45).
                                 line["codigoDescuento"] = inv_line.discount_code_id.code or DEFAULT_DISCOUNT_CODE
                                 if inv_line.discount_code_id.code == "99":
                                     line["codigoDescuentoOTRO"] = inv_line.other_discount_code
                                     line["naturalezaDescuento"] = inv_line.other_discount_code
                                 else:
-                                    line["naturalezaDescuento"] = inv_line.discount_code_id.name or "Descuento Comercial"
+                                    line["naturalezaDescuento"] = (
+                                        inv_line.discount_code_id.name or DEFAULT_DISCOUNT_NATURE)
                                 line["porcentajeDescuento"] = inv_line.discount or 0.0
+
+                            if shared:
+                                total_descuento += shared
+                                if line.get("codigoDescuento") == DEFAULT_DISCOUNT_CODE:
+                                    line["montoDescuento"] = round(line["montoDescuento"] + shared, 5)
+                                elif line.get("montoDescuento"):
+                                    # Its own discount has another code: this one goes in a block of its own
+                                    line["descuentosAdicionales"] = [{"montoDescuento": shared,
+                                                                      "codigoDescuento": DEFAULT_DISCOUNT_CODE,
+                                                                      "naturalezaDescuento": DEFAULT_DISCOUNT_NATURE}]
+                                else:
+                                    line["montoDescuento"] = shared
+                                    line["codigoDescuento"] = DEFAULT_DISCOUNT_CODE
+                                    line["naturalezaDescuento"] = DEFAULT_DISCOUNT_NATURE
 
                             # Se generan los impuestos
                             taxes = dict([])
@@ -2038,6 +2063,75 @@ class AccountInvoiceElectronic(models.Model):
             inv.state_tributacion = False
         # e.g. core's "auto-post similar bills?" suggestion, shown after posting
         return result
+
+    def _cr_einvoice_negative_lines(self):
+        """Hacienda takes no negative line. A negative one (a promotion, a loyalty reward, a global discount) is
+        sent as a commercial discount (07) of the positive lines with the same taxes, shared by their amounts, so
+        the total and the VAT of the document are those of the invoice, and the accounting entry does not change.
+
+        Returns ({positive line id: discount without taxes}, ids of the negative lines, error message or False).
+        What is not a discount (a gift card or eWallet payment, a down payment, a returned product) or does not fit
+        in the lines with its taxes is an error: it is never left out or moved to another tax."""
+        self.ensure_one()
+        currency = self.currency_id
+        refunded_product = self._iva_devuelto_product()
+        payment_products = self._cr_einvoice_payment_products()
+        positive, negative, names, negative_ids = defaultdict(list), defaultdict(float), defaultdict(list), set()
+        units = defaultdict(float)
+        for line in self.invoice_line_ids:
+            product = line.product_id
+            if line.display_type != 'product' or not line.quantity or (
+                    product and (product == refunded_product or product.categ_id.name == 'Otros Cargos')):
+                continue
+            price = line.tax_ids.compute_all(
+                line.price_unit, currency, 1, product=product, partner=self.partner_id)['total_excluded']
+            amount = round(round(price, 5) * line.quantity * (1 - line.discount / 100.0), 5)
+            taxes = tuple(sorted(line.tax_ids.ids))
+            units[taxes] += abs(line.quantity)
+            if amount >= 0 and line.quantity > 0:
+                positive[taxes].append((line.id, amount))
+                continue
+            if product and product in payment_products:
+                return {}, set(), self.env._(
+                    'The line "%s" pays with a gift card or eWallet: it is not a discount, and sending it in the '
+                    'electronic document is not supported.', line.name)
+            if line.is_downpayment:
+                return {}, set(), self.env._(
+                    'The line "%s" deducts a down payment: it is not a discount, and sending it in the electronic '
+                    'document is not supported.', line.name)
+            if line.quantity < 0:
+                return {}, set(), self.env._(
+                    'The line "%s" has a negative quantity: a return needs its own credit note.', line.name)
+            negative[taxes] -= amount
+            names[taxes].append(line.name or '')
+            negative_ids.add(line.id)
+
+        discounts = {}
+        for taxes, amount in negative.items():
+            targets = [(line_id, value) for line_id, value in positive.get(taxes, []) if value > 0]
+            available = sum(value for _line_id, value in targets)
+            # The price without taxes is rounded per unit (at most half a rounding each, in the currency of the
+            # invoice), so a 100 % promotion may exceed the other lines by that much
+            if amount - available > currency.rounding * (units[taxes] / 2 + 1):
+                return {}, set(), self.env._(
+                    'The discount "%(name)s" cannot be sent: %(amount)s without taxes, but the lines with the same '
+                    'taxes only add up to %(available)s.', name=', '.join(names[taxes]),
+                    amount=round(amount, 2), available=round(available, 2))
+            total = min(amount, available)
+            left = total
+            for position, (line_id, value) in enumerate(targets, 1):
+                share = left if position == len(targets) else total * value / available
+                share = min(round(share, 5), value)
+                discounts[line_id] = share
+                left -= share
+        return discounts, negative_ids, False
+
+    def _cr_einvoice_payment_products(self):
+        """Products of the lines that pay with a gift card or an eWallet (when loyalty is installed)."""
+        if 'loyalty.reward' not in self.env:
+            return self.env['product.product']
+        return self.env['loyalty.reward'].sudo().with_context(active_test=False).search(
+            [('program_id.program_type', 'in', ('gift_card', 'ewallet'))]).discount_line_product_id
 
     def _iva_devuelto_product(self):
         # The xmlid is the product.template; invoice lines hold its product.product.

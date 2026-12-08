@@ -1,0 +1,180 @@
+from itertools import count
+from unittest.mock import patch
+
+from lxml import etree
+
+from odoo import Command, fields
+from odoo.tests import tagged
+from odoo.tests.common import TransactionCase
+
+from ..models import api_facturae
+
+CABYS = '2421200000100'
+SEQUENCE = count(1)
+
+
+@tagged('post_install', '-at_install')
+class TestNegativeLines(TransactionCase):
+    """Hacienda takes no negative line: a promotion goes as a commercial discount of the lines with the same
+    taxes, and the document adds up to the invoice."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cr = cls.env.ref('base.cr')
+        company = cls.env.company
+        # the amounts of these tests are in colones, whatever the currency of the database is
+        cls.crc = cls.env.ref('base.CRC')
+        cls.crc.active = True
+        group = cls.env['account.tax.group'].create(
+            {'name': "IVA de prueba", 'company_id': company.id, 'country_id': cr.id})
+        values = {'type_tax_use': 'sale', 'tax_code': '01', 'tax_group_id': group.id, 'company_id': company.id,
+                  'country_id': cr.id, 'price_include_override': 'tax_included'}
+        cls.iva13 = cls.env['account.tax'].create(
+            {'name': "IVA 13 de prueba", 'amount': 13, 'iva_tax_code': '08', **values})
+        cls.iva1 = cls.env['account.tax'].create(
+            {'name': "IVA 1 de prueba", 'amount': 1, 'iva_tax_code': '02', **values})
+        juridica = cls.env['identification.type'].search([('code', '=', '02')], limit=1)
+        district = cls.env['res.country.district'].search([], limit=1)
+        address = {'district_id': district.id, 'county_id': district.county_id.id,
+                   'state_id': district.county_id.state_id.id, 'identification_id': juridica.id}
+        company.write({
+            'account_fiscal_country_id': cr.id, 'frm_ws_ambiente': 'api-stag',
+            'date_expiration_sign': fields.Datetime.add(fields.Datetime.now(), days=365),
+            'vat': '3101000001', 'email': 'fe@example.com', 'street': "Calle 1",
+            'activity_id': cls.env['economic.activity'].search([], limit=1).id, **address,
+        })
+        cls.customer = cls.env['res.partner'].create({
+            'name': "Cliente de prueba", 'vat': '3101000099', 'email': 'cliente@example.com', 'street': "Calle 2",
+            **address})
+        cls.product = cls.env['product.product'].create({'name': "Producto de prueba", 'cabys_code': CABYS})
+        # as a reward product: no CABYS of its own
+        cls.promo = cls.env['product.product'].create({'name': "Promo de prueba", 'type': 'service'})
+
+    def _line(self, price, quantity=1, taxes=None, product=None, **values):
+        product = self.product if product is None else product
+        taxes = self.iva13 if taxes is None else taxes
+        return Command.create({'product_id': product.id, 'name': product.name, 'price_unit': price,
+                               'quantity': quantity, 'tax_ids': [Command.set(taxes.ids)], **values})
+
+    def _send(self, lines, document='FE'):
+        """The invoice and the XML signed for it (None when it was not built); nothing reaches Hacienda."""
+        consecutive = '002000010100000%05d' % next(SEQUENCE)
+        invoice = self.env['account.move'].create({
+            'move_type': 'out_refund' if document == 'NC' else 'out_invoice', 'partner_id': self.customer.id,
+            'tipo_documento': document, 'invoice_date': '2026-11-28', 'currency_id': self.crc.id,
+            'number_electronic': '506281126003101123456' + consecutive + '100000009',
+            'sequence': consecutive, 'invoice_line_ids': lines,
+        })
+        signed = []
+
+        def sign(cert, password, xml):
+            signed.append(xml)
+            return xml.encode()
+
+        with patch.object(api_facturae, 'sign_xml', side_effect=sign), \
+                patch.object(api_facturae, 'get_token_hacienda',
+                             side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
+            invoice.generate_and_send_invoice()
+        return invoice, etree.fromstring(signed[0].encode()) if signed else None
+
+    @staticmethod
+    def _nodes(node, name):
+        return node.xpath('.//*[local-name()="%s"]' % name)
+
+    def _number(self, node, name):
+        return float(self._nodes(node, name)[0].text)
+
+    def _discounts(self, line):
+        return [(self._nodes(d, 'CodigoDescuento')[0].text, self._number(d, 'MontoDescuento'))
+                for d in self._nodes(line, 'Descuento')]
+
+    def _assert_adds_up(self, invoice, xml):
+        summary = self._nodes(xml, 'ResumenFactura')[0]
+        lines = self._nodes(xml, 'LineaDetalle')
+        self.assertAlmostEqual(self._number(summary, 'TotalComprobante'), invoice.amount_total, delta=0.01)
+        self.assertAlmostEqual(self._number(summary, 'TotalImpuesto'), invoice.amount_tax, delta=0.01)
+        self.assertAlmostEqual(self._number(summary, 'TotalVentaNeta'), invoice.amount_untaxed, delta=0.01)
+        self.assertAlmostEqual(self._number(summary, 'TotalVenta') - self._number(summary, 'TotalDescuentos'),
+                               self._number(summary, 'TotalVentaNeta'), places=5)
+        self.assertAlmostEqual(sum(amount for line in lines for _code, amount in self._discounts(line)),
+                               self._number(summary, 'TotalDescuentos'), places=4)
+        for line in lines:
+            self.assertAlmostEqual(
+                self._number(line, 'MontoTotal') - sum(amount for _code, amount in self._discounts(line)),
+                self._number(line, 'SubTotal'), places=5)
+        self.assertFalse([node.text for node in xml.iter() if (node.text or '').strip().startswith('-')
+                          and node.text.strip()[1:].replace('.', '').isdigit()], "no negative amount")
+
+    def test_a_promotion_is_a_discount_on_the_ticket_the_invoice_and_the_credit_note(self):
+        for document in ('TE', 'FE', 'NC'):
+            invoice, xml = self._send([self._line(28500), self._line(14250, 2), self._line(-5700, product=self.promo)],
+                                      document)
+            self.assertIsNotNone(xml, invoice.einvoice_error_detail)
+            self.assertEqual(invoice.amount_total, 51300)
+            lines = self._nodes(xml, 'LineaDetalle')
+            self.assertEqual(len(lines), 2)
+            self.assertEqual([[code for code, _amount in self._discounts(line)] for line in lines], [['07'], ['07']])
+            self._assert_adds_up(invoice, xml)
+
+    def test_the_promotion_stays_within_its_tax(self):
+        invoice, xml = self._send([
+            self._line(11300), self._line(10100, taxes=self.iva1),
+            self._line(-1010, taxes=self.iva1, product=self.promo)])
+        self.assertIsNotNone(xml, invoice.einvoice_error_detail)
+        first, second = self._nodes(xml, 'LineaDetalle')
+        self.assertFalse(self._discounts(first))
+        self.assertEqual(self._discounts(second), [('07', 1000.0)])
+        self._assert_adds_up(invoice, xml)
+
+    def test_a_line_keeps_its_own_discount(self):
+        other = self.env['discount.code'].search([('code', '=', '05')], limit=1)
+        invoice, xml = self._send([
+            self._line(11300, discount=10), self._line(11300, discount=10, discount_code_id=other.id),
+            self._line(-2260, product=self.promo)])
+        self.assertIsNotNone(xml, invoice.einvoice_error_detail)
+        first, second = self._nodes(xml, 'LineaDetalle')
+        self.assertEqual(self._discounts(first), [('07', 2000.0)])
+        self.assertEqual(self._discounts(second), [('05', 1000.0), ('07', 1000.0)])
+        self._assert_adds_up(invoice, xml)
+
+    def test_a_line_given_away_is_a_commercial_discount(self):
+        invoice, xml = self._send([self._line(11300), self._line(11300, discount=100)])
+        self.assertIsNotNone(xml, invoice.einvoice_error_detail)
+        _paid, gift = self._nodes(xml, 'LineaDetalle')
+        self.assertEqual(self._discounts(gift), [('07', 10000.0)])
+        self._assert_adds_up(invoice, xml)
+
+    def test_combos_send_their_items_and_not_the_combo(self):
+        """Sales and the point of sale invoice the combo itself as a section: only its items, at their share of the
+        combo price, are lines of the document."""
+        section = Command.create({'display_type': 'line_section', 'name': "Combo de prueba x 1"})
+        invoice, xml = self._send(
+            [section, self._line(6000), self._line(4000), section, self._line(6000), self._line(4000)], 'TE')
+        self.assertIsNotNone(xml, invoice.einvoice_error_detail)
+        self.assertEqual([self._number(line, 'NumeroLinea') for line in self._nodes(xml, 'LineaDetalle')],
+                         [1, 2, 3, 4])
+        self._assert_adds_up(invoice, xml)
+
+    def test_a_full_promotion_on_many_units(self):
+        """The price without taxes is rounded per unit (1769.91 x 100), a few cents short of the promotion."""
+        invoice, xml = self._send([self._line(2000, 100), self._line(-200000, product=self.promo)], 'TE')
+        self.assertIsNotNone(xml, invoice.einvoice_error_detail)
+        self.assertAlmostEqual(self._number(self._nodes(xml, 'ResumenFactura')[0], 'TotalComprobante'), 0, delta=0.01)
+
+    def _assert_not_sent(self, lines, text):
+        invoice, xml = self._send(lines)
+        self.assertIsNone(xml)
+        self.assertEqual(invoice.state_tributacion, 'error')
+        self.assertIn(text, invoice.einvoice_error_detail)
+
+    def test_what_cannot_be_a_discount_is_not_sent(self):
+        self._assert_not_sent([self._line(11300), self._line(-1000, taxes=self.iva1, product=self.promo)],
+                              "only add up to 0")
+        self._assert_not_sent([self._line(1130), self._line(-2260, product=self.promo)], "only add up to 1000")
+        self._assert_not_sent([self._line(11300), self._line(1130, -1)], "negative quantity")
+        self._assert_not_sent([self._line(11300), self._line(-1130, -1)], "negative quantity")
+        self._assert_not_sent([self._line(11300), self._line(-1130, is_downpayment=True)], "down payment")
+        with patch.object(type(self.env['account.move']), '_cr_einvoice_payment_products',
+                          lambda move: self.promo):
+            self._assert_not_sent([self._line(11300), self._line(-1130, product=self.promo)], "gift card")
