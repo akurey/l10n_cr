@@ -26,6 +26,7 @@ class TestExoneration(TransactionCase):
         super().setUpClass()
         company = cls.env.company
         cr = cls.env.ref('base.cr')
+        company.account_fiscal_country_id = cr  # the taxes below are of this country
         group = cls.env['account.tax.group'].create(
             {'name': "IVA de prueba", 'company_id': company.id, 'country_id': cr.id})
         cls.iva = cls.env['account.tax'].create({
@@ -209,7 +210,8 @@ class TestExoneration(TransactionCase):
         invoice = self.env['account.move'].create({
             'move_type': 'out_invoice', 'partner_id': self.customer.id, 'fiscal_position_id': self.position.id,
             'invoice_line_ids': [
-                Command.create({'product_id': self.wine.id, 'price_unit': 1000, 'tax_ids': [Command.set(self.iva.ids)]}),
+                Command.create({'product_id': self.wine.id, 'price_unit': 1000,
+                                'tax_ids': [Command.set(self.iva.ids)]}),
                 Command.create({'product_id': promo.id, 'price_unit': -100, 'tax_ids': [Command.set(self.iva.ids)]})]})
         invoice.invoice_line_ids._compute_tax_ids()
         wine, reward = invoice.invoice_line_ids
@@ -222,7 +224,8 @@ class TestExoneration(TransactionCase):
         invoice = self.env['account.move'].create({
             'move_type': 'out_invoice', 'partner_id': self.customer.id, 'fiscal_position_id': self.position.id,
             'invoice_line_ids': [
-                Command.create({'product_id': self.wine.id, 'price_unit': 1000, 'tax_ids': [Command.set(self.iva.ids)]}),
+                Command.create({'product_id': self.wine.id, 'price_unit': 1000,
+                                'tax_ids': [Command.set(self.iva.ids)]}),
                 Command.create({'product_id': promo.id, 'price_unit': -100, 'tax_ids': [Command.set(self.iva.ids)]})]})
         invoice.invoice_line_ids._compute_tax_ids()
         wine, reward = invoice.invoice_line_ids

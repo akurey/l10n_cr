@@ -72,7 +72,8 @@ class TestTicketNote(TransactionCase):
         ticket = self.env['account.move'].create({
             'move_type': 'out_invoice', 'partner_id': self.customer.id, 'tipo_documento': 'TE',
             'invoice_date': '2026-11-28', 'number_electronic': '5' * 50, 'sequence': '00200001040000000001'})
-        self.assertEqual(self._receiver_nodes('NC', '99', 4, invoice_id=ticket.id), [])
+        self.assertEqual(self._receiver_nodes('NC', '99', 4, invoice_id=ticket.id,
+                                              reference_document_other="Otro documento"), [])
 
     def test_the_notes_of_an_invoice_keep_it(self):
         self.assertEqual(self._receiver_nodes('NC', '01', 3), ['CodigoActividadReceptor', 'Receptor'])

@@ -25,14 +25,15 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
         })
         move.action_post()
         move.state_tributacion = state
-        return move
+        return move.with_context(lang='en_US')  # the tests read the messages in English
 
     @mute_logger(LOGGER)
     def test_a_document_at_hacienda_stays_posted(self):
         for state in ('aceptado', 'recibido', 'procesando'):
             for move_type, note in (('out_invoice', "credit note"), ('out_refund', "debit note")):
                 move = self._posted(state, move_type)
-                for action in (move.button_draft, move.button_cancel, lambda move=move: move.write({'state': 'cancel'})):
+                cancel = lambda move=move: move.write({'state': 'cancel'})  # noqa: E731
+                for action in (move.button_draft, move.button_cancel, cancel):
                     with self.assertRaisesRegex(UserError, note), self.env.cr.savepoint():
                         action()
                 self.assertEqual(move.state, 'posted')
