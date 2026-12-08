@@ -268,15 +268,7 @@ class TestNegativeLines(TransactionCase):
         self.assertEqual([self._nodes(line, 'CodigoTarifaIVA')[0].text for line in lines], ['08', '10'])
         self.assertAlmostEqual(float(self._nodes(xml, 'TotalComprobante')[0].text), invoice.amount_total, delta=0.01)
 
-    def test_a_credit_note_takes_the_cabys_of_what_it_corrects(self):
-        invoice, __ = self._send([self._line(1000)])
-        plain = self.env['product.product'].create({'name': "Ajuste de prueba"})
-        note, xml = self._send([self._line(500, product=plain)], document='NC', reversed_entry_id=invoice.id)
-        self.assertTrue(xml is not None, note.einvoice_error_detail)
-        self.assertEqual([node.text for node in self._nodes(xml, 'CodigoCABYS')],
-                         [invoice.invoice_line_ids[0]._cr_cabys_code()])
-
-    def test_a_credit_note_without_a_cabys_to_take_is_not_sent(self):
+    def test_a_credit_note_with_a_line_without_cabys_is_not_sent(self):
         plain = self.env['product.product'].create({'name': "Sin CABYS de prueba"})
         note, xml = self._send([self._line(1000), self._line(500, product=plain)], document='NC')
         self.assertTrue(xml is None)
