@@ -2189,7 +2189,8 @@ class AccountInvoiceElectronic(models.Model):
                 line.price_unit, currency, 1, product=product, partner=self.partner_id)['total_excluded']
             price = round(price, 5)
             # rounded as the XML does it, so a line covered in full is left at exactly zero
-            amount = round(round(price * line.quantity, 5) - round(price * line.quantity * line.discount / 100.0, 5), 5)
+            line_discount = round(price * line.quantity * line.discount / 100.0, 5)
+            amount = round(round(price * line.quantity, 5) - line_discount, 5)
             taxes = tuple(sorted(line.tax_ids.ids))
             units[taxes] += abs(line.quantity)
             # by the sign of the price too: a negative line with a 100 % discount adds up to -0.0
