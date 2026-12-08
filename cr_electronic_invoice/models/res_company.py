@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import phonenumbers
 
 from odoo import models, fields, api, _
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.tools import format_date
 
 from . import api_facturae
@@ -192,10 +192,12 @@ class CompanyElectronic(models.Model):
         return range_days.days
 
     def get_message_to_send(self):
-        days_left = self.get_days_left()
+        # The notice goes to users, whose own company may be another one: the cron says which key it is about
+        company = self.browse(self.env.context.get('einvoice_company_id')) or self
+        days_left = company.get_days_left()
 
         message = ''
-        if not self.date_expiration_sign:
+        if not company.date_expiration_sign:
             message = ('No se pudo leer el vencimiento de su llave criptográfica: revise la llave y el PIN de la '
                        'compañía')
         elif days_left >= 0:
@@ -203,7 +205,7 @@ class CompanyElectronic(models.Model):
         else:
             message = f'No podrá validar porque su llave criptográfica expiró hace {abs(days_left)} día(s)'
 
-        return message
+        return f'{company.name}: {message}'
 
     def _cron_send_email_notifications(self):
         today = datetime.now()
@@ -226,14 +228,18 @@ class CompanyElectronic(models.Model):
         template.write(template_values)
 
         for company in self.search([]):
-            date_due = company.date_expiration_sign
-            if not date_due or not company.range_days:
+            # without a key there is nothing to announce (a new company keeps the 1985 default as its date)
+            if not company.range_days or not company.sudo().with_context(bin_size=False).signature:
                 continue
-            range_date = date_due - timedelta(days=company.range_days)
-            if today >= range_date:
-                for user in company.send_user_ids:
-                    if user.email:
-                        template.with_context(lang=user.lang).send_mail(user.id, force_send=True, raise_exception=True)
+            date_due = company.date_expiration_sign
+            # no date: the key or its PIN could not be read, and the notice says so
+            if date_due and today < date_due - timedelta(days=company.range_days):
+                continue
+            for user in company.send_user_ids:
+                if user.email:
+                    # one address the server refuses does not leave the other companies without their notice
+                    template.with_context(lang=user.lang, einvoice_company_id=company.id).send_mail(
+                        user.id, force_send=True, raise_exception=False)
 
     def try_create_configuration_sequences(self):
         """ Try to automatically add the Comprobante Confirmation sequence to the company.
@@ -266,6 +272,8 @@ class CompanyElectronic(models.Model):
             self.write(to_write)
 
     def test_get_token(self):
+        if not self.env.user.has_group('base.group_system'):
+            raise AccessError(_('Only an administrator may test the connection with Hacienda.'))
         if self.frm_ws_ambiente == 'disabled':
             return
         self.get_expiration_date()

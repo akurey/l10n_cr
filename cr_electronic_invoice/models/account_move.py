@@ -37,6 +37,9 @@ MAX_SEND_ATTEMPTS = 10
 EINVOICE_ISSUE_ACTIVITY = 'cr_electronic_invoice.mail_activity_einvoice_issue'
 # Reference document type (reference.document code) of each electronic document type.
 REFERENCE_DOCUMENT_CODES = {'FE': '01', 'ND': '02', 'NC': '03', 'TE': '04', 'FEE': '19'}
+# TipoDocIR of the replacement of a document Hacienda rejected, whatever its type. Declared as an invoice (01) or a
+# ticket (04), Hacienda looks for the key among the accepted documents and rejects the replacement too (-29).
+REJECTED_DOCUMENT_REFERENCE = '10'
 # TipoDocRefOTRO of the reference an FEC carries by default (Hacienda: 5 to 100 characters).
 FEC_REFERENCE_DOCUMENT_OTHER = 'Documento del proveedor'
 
@@ -72,14 +75,53 @@ class InvoiceLineElectronic(models.Model):
         self.ensure_one()
         return self.product_id.cabys_code or self.product_id.categ_id.cabys_code or ''
 
+    def _cr_is_discount_line(self):
+        """A negative price (a promotion, a reward): it is not a line of the electronic document, it goes as a
+        discount of the positive lines with the same taxes, so it has no CABYS to check."""
+        self.ensure_one()
+        return self.quantity > 0 and self.price_unit < 0
+
+    def _cr_einvoice_has_amount(self):
+        """Whether the line is worth something. A line at no price (free shipping, pick-up, a courtesy) is left out of
+        the electronic document: Hacienda rejects it (-150), and without it the totals are the same."""
+        self.ensure_one()
+        return bool(self.quantity and round(self.price_unit, 5))
+
+    def _cr_is_downpayment_deduction(self):
+        """The line of a final invoice (or of its credit note) that takes back a down payment."""
+        self.ensure_one()
+        return bool(self.is_downpayment and self.quantity * self.price_unit < 0)
+
     def _get_computed_taxes(self):
         """With the exoneration fiscal position, the IVA of each line follows the customer's authorization: its
         percentage, and only on its CABYS codes."""
         taxes = super()._get_computed_taxes()
         move = self.move_id
-        if taxes and move.is_sale_document(include_receipts=True) and move.show_exoneration:
+        if move.is_sale_document(include_receipts=True) and move.show_exoneration:
+            # also when its product has no taxes: it keeps those of the lines it discounts
+            if self.display_type == 'product' and self._cr_is_discount_line():
+                return self._cr_discounted_taxes(taxes)
+            if not taxes:
+                return taxes
             taxes = taxes._cr_exonerated_for(move.partner_id, self._cr_cabys_code(), move.fiscal_position_id)
         return taxes
+
+    def _cr_discounted_taxes(self, taxes):
+        """The taxes of a discount line of an exonerated customer when the taxes are computed again: those the lines
+        it discounts get (the lines with the same IVA before exoneration). With several possibilities it keeps its
+        own: which lines it discounts is not known here."""
+        def before_exoneration(these):
+            return {(tax.tax_root if tax.has_exoneration else tax).id for tax in these}
+
+        mine = before_exoneration(self.tax_ids or taxes)
+        others = self.move_id.invoice_line_ids.filtered(
+            lambda ln: ln.display_type == 'product' and not ln._cr_is_discount_line())
+        matching = []
+        for line in others:
+            theirs = line._get_computed_taxes()
+            if before_exoneration(theirs) == mine and theirs not in matching:
+                matching.append(theirs)
+        return matching[0] if len(matching) == 1 else self.tax_ids or taxes
 
     @api.depends('transaction_type')
     def _compute_price_unit(self):
@@ -296,7 +338,8 @@ class AccountInvoiceElectronic(models.Model):
                               store=True, index=True, help="The Parnter Tax Identification Number.")
     company_vat = fields.Char(string='Company Tax ID', related="partner_id.vat",
                               store=True, index=True, help="Your Company Tax Identification Number.")
-    rep_string = fields.Text()
+    # The payment receipt is signed with the company's key from this text: only the code writes it.
+    rep_string = fields.Text(copy=False, groups='base.group_system')
 
     def _compute_qr_code(self):
         for record in self:
@@ -327,8 +370,12 @@ class AccountInvoiceElectronic(models.Model):
         with another percentage (the customer's data changed), or the full IVA on a CABYS it covers (lines copied from
         a sale order, or set before the authorization was filled in). Hacienda would get a wrong document."""
         self.ensure_one()
+        # a discount has no CABYS to check: what it needs is lines with its taxes, said before posting
+        # a down payment is not a discount: posting is not stopped for it (the sending says what it cannot send)
+        discount_error = self._cr_einvoice_negative_lines(skip_downpayments=True)[2]
+        problems = [discount_error] if discount_error else []
         if self.reversed_entry_id:
-            return self._cr_reversal_exoneration_problems()
+            return problems + self._cr_reversal_exoneration_problems()
         partner = self.partner_id
         if not 0 < partner.percentage_exoneration <= 100:
             return [_('The customer\'s percentage of VAT exoneration must be between 0 and 100.')]
@@ -337,8 +384,9 @@ class AccountInvoiceElectronic(models.Model):
                       'percentage of VAT exoneration to 100.')]
         authorized = partner._cr_exoneration_cabys()
         update = _('choose the fiscal position again and press «Update Taxes and Accounts».')
-        problems = []
-        for line in self.invoice_line_ids.filtered(lambda l: l.display_type == 'product'):
+        for line in self.invoice_line_ids.filtered(
+                lambda ln: ln.display_type == 'product' and ln._cr_einvoice_has_amount()
+                and not ln._cr_is_discount_line() and not ln._cr_is_downpayment_deduction()):
             cabys = line._cr_cabys_code()
             if cabys in authorized and line.tax_ids.filtered(
                     lambda t: t.tax_code == '01' and t.amount and not t.has_exoneration):
@@ -390,10 +438,14 @@ class AccountInvoiceElectronic(models.Model):
             return line.tax_ids.filtered(lambda t: t.has_exoneration or t.tax_code == '01')
 
         given = {}  # CABYS -> the IVA taxes of each of the invoice's lines with it
-        for line in invoice.invoice_line_ids.filtered(lambda l: l.display_type == 'product'):
+        for line in invoice.invoice_line_ids.filtered(
+                lambda ln: ln.display_type == 'product' and not ln._cr_is_discount_line()
+                and not ln._cr_is_downpayment_deduction()):
             given.setdefault(line._cr_cabys_code(), []).append(iva_of(line))
         problems = []
-        for line in self.invoice_line_ids.filtered(lambda l: l.display_type == 'product'):
+        for line in self.invoice_line_ids.filtered(
+                lambda ln: ln.display_type == 'product' and not ln._cr_is_discount_line()
+                and not ln._cr_is_downpayment_deduction()):
             options = given.get(line._cr_cabys_code(), [])
             expected = self.env['account.tax'].union(*options).filtered('has_exoneration')
             iva = iva_of(line)
@@ -689,6 +741,7 @@ class AccountInvoiceElectronic(models.Model):
             self, load_lines, account, product, analytic_account)
 
     def action_send_mrs_to_hacienda(self):
+        api_facturae.check_einvoice_sender(self.env)
         if self.state_invoice_partner:
             self.state_tributacion = False
             self.send_mrs_to_hacienda()
@@ -696,6 +749,7 @@ class AccountInvoiceElectronic(models.Model):
             raise UserError(_('You must select the aceptance state: Accepted, Parcial Accepted or Rejected'))
 
     def send_mrs_to_hacienda(self):
+        api_facturae.check_einvoice_sender(self.env)
         for inv in self:
             if inv.company_id.frm_ws_ambiente == 'disabled':
                 continue
@@ -810,8 +864,8 @@ class AccountInvoiceElectronic(models.Model):
                                 '01')
 
                             xml_firmado = api_facturae.sign_xml(
-                                inv.company_id.signature,
-                                inv.company_id.frm_pin, xml)
+                                inv.company_id.sudo().signature,
+                                inv.company_id.sudo().frm_pin, xml)
 
                             inv.fname_xml_comprobante = tipo_documento + '_' + inv.number_electronic + '.xml'
                             self.env['ir.attachment'].sudo().create({'name': inv.fname_xml_comprobante,
@@ -1053,6 +1107,7 @@ class AccountInvoiceElectronic(models.Model):
                 continue
 
     def action_check_hacienda(self):
+        api_facturae.check_einvoice_sender(self.env)
         if self.company_id.frm_ws_ambiente != 'disabled':
             for inv in self:
                 token_m_h = api_facturae.get_token_hacienda(inv, inv.company_id.frm_ws_ambiente)
@@ -1086,6 +1141,7 @@ class AccountInvoiceElectronic(models.Model):
             inv.send_mrs_to_hacienda()
 
     def action_create_fec(self):
+        api_facturae.check_einvoice_sender(self.env)
         if not self.company_id.frm_ws_ambiente == 'disabled':
             self.generate_and_send_invoices(self)
         else:
@@ -1109,6 +1165,18 @@ class AccountInvoiceElectronic(models.Model):
                 self.with_company(company).generate_and_send_invoices(invoices)
             else:
                 message = company.get_message_to_send()
+                if not company.date_expiration_sign:
+                    # the key or its PIN could not be read: once fixed in the company, they go out by themselves
+                    told = invoices.filtered_domain([('einvoice_error_detail', '=', message)])
+                    try:
+                        with self.env.cr.savepoint():
+                            (invoices - told).write({'einvoice_error_detail': message})
+                            if invoices and not told and invoices[0]._cr_einvoice_alerts_apply():
+                                invoices[0]._cr_einvoice_alert()
+                    except Exception:
+                        # tried again on the next run; the other companies' documents still go out
+                        _logger.exception('E-INV CR - could not alert %s about its signing key', company.name)
+                    continue
                 for inv in invoices:
                     inv.message_post(
                         body=message,
@@ -1120,6 +1188,7 @@ class AccountInvoiceElectronic(models.Model):
         _logger.info('E-INV CR - _send_invoices_to_hacienda - Completed Successfully')
 
     def generate_and_send_invoice(self):
+        api_facturae.check_einvoice_sender(self.env)
         days_left = self.company_id.get_days_left()
         if days_left >= 0:
             self.generate_and_send_invoices(self)
@@ -1132,6 +1201,7 @@ class AccountInvoiceElectronic(models.Model):
         _logger.info('E-INV CR - _send_invoices_to_hacienda - Completed Successfully')
 
     def generate_and_send_invoices(self, invoices):
+        api_facturae.check_einvoice_sender(self.env)
         def cleanhtml(raw_html):
             CLEANR = re.compile('<.*?>') 
             cleantext = re.sub(CLEANR, '', raw_html)
@@ -1189,6 +1259,15 @@ class AccountInvoiceElectronic(models.Model):
                     shared_discounts, negative_ids, negative_error = inv._cr_einvoice_negative_lines()
                     if negative_error:
                         inv._cr_einvoice_fail(negative_error)
+                        continue
+                    refunded = inv._iva_devuelto_product()
+                    # other charges and the refunded VAT go outside the detail, so they do not make one
+                    detail = inv.invoice_line_ids.filtered(
+                        lambda ln: ln.display_type == 'product' and (not ln.product_id or (
+                            ln.product_id != refunded and ln.product_id.categ_id.name != 'Otros Cargos')))
+                    if detail and not any(line._cr_einvoice_has_amount() for line in detail):
+                        inv._cr_einvoice_fail(_('No line of the document has an amount: Hacienda takes no document '
+                                                'without detail, so it is not sent.'))
                         continue
 
                     if inv.tipo_documento == 'FEC' and inv.state_tributacion == 'rechazado':
@@ -1315,6 +1394,8 @@ class AccountInvoiceElectronic(models.Model):
                             continue
                         if inv_line.id in negative_ids:  # sent as a discount of the positive lines
                             continue
+                        if not inv_line._cr_einvoice_has_amount():
+                            continue
 
                         # Revisamos si está línea es de Otros Cargos
                         if inv_line.product_id and inv_line.product_id == inv._iva_devuelto_product():
@@ -1356,7 +1437,7 @@ class AccountInvoiceElectronic(models.Model):
                                 5) or 0.0
 
                             shared = shared_discounts.get(inv_line.id, 0.0)
-                            subtotal_line = round(base_line - descuento - shared, 5)
+                            subtotal_line = round(base_line - descuento - shared, 5) or 0.0  # never "-0.0"
 
                             detalle_linea = (inv_line.name or '')[:160].replace('"', '')
 
@@ -1375,16 +1456,11 @@ class AccountInvoiceElectronic(models.Model):
                                 line["codigo"] = inv_line.product_id.default_code or ''
                                 line["codigoProducto"] = inv_line.product_id.code or ''
 
-                                if inv_line.product_id.cabys_code:
-                                    line["codigoCabys"] = inv_line.product_id.cabys_code
-                                elif inv_line.product_id.categ_id and inv_line.product_id.categ_id.cabys_code:
-                                    line["codigoCabys"] = inv_line.product_id.categ_id.cabys_code
-                                else:
-                                    cabys_error_msg = _('Warning!.\nLine without CABYS code: %s') % inv_line.name
-                                    continue
-                            else:
+                            cabys = inv_line._cr_cabys_code()
+                            if not cabys:
                                 cabys_error_msg = _('Warning!.\nLine without CABYS code: %s') % inv_line.name
                                 continue
+                            line["codigoCabys"] = cabys
 
                             if inv.tipo_documento == 'FEE' and inv_line.tariff_head:
                                 line["partidaArancelaria"] = inv_line.tariff_head
@@ -1548,7 +1624,7 @@ class AccountInvoiceElectronic(models.Model):
                     if inv.invoice_id and not inv.invoice_origin:
                         inv.invoice_origin = inv.invoice_id.display_name
 
-                    if cabys_error_msg and inv.tipo_documento != 'NC':  # CAByS is not required for financial NCs
+                    if cabys_error_msg:
                         inv._cr_einvoice_fail(cabys_error_msg)
                         continue
 
@@ -1591,8 +1667,8 @@ class AccountInvoiceElectronic(models.Model):
 
                     xml_to_sign = str(xml_string_builder)
                     xml_firmado = api_facturae.sign_xml(
-                        inv.company_id.signature,
-                        inv.company_id.frm_pin,
+                        inv.company_id.sudo().signature,
+                        inv.company_id.sudo().frm_pin,
                         xml_to_sign)
                     
                     total_no_sujeto = round(total_servicio_no_sujeto + total_mercaderia_no_sujeto, 5)
@@ -1606,7 +1682,7 @@ class AccountInvoiceElectronic(models.Model):
                                                                             total_impuestos, total_iva_devuelto,
                                                                             total_otros_cargos,
                                                                             total_no_sujeto=total_no_sujeto)
-                            inv.rep_string = rep_xml_builder
+                            inv.sudo().rep_string = rep_xml_builder
                         except Exception as error:
                             inv.message_post(subject=_('Error'),
                                             body=_('Warning!.\n Error in generate_rep_xml: ') + str(error))
@@ -1734,6 +1810,8 @@ class AccountInvoiceElectronic(models.Model):
             todo = _('Fix the cause and press "Retry Sending" on the document.')
         if self.tipo_documento == 'FEC':
             todo = _('Fix the cause and press "Send FEC" on the document.')
+        elif not self.state_tributacion:
+            todo = _('Fix the cause: the document stays in the queue and is sent automatically.')
         return {
             'subject': subject,
             'todo': todo,
@@ -1794,6 +1872,7 @@ class AccountInvoiceElectronic(models.Model):
 
     def action_cr_einvoice_retry(self):
         """Retry Sending, for a document in 'error' once its cause is fixed."""
+        api_facturae.check_einvoice_sender(self.env)
         for inv in self.filtered(lambda m: m.state_tributacion == 'error'):
             if inv.xml_comprobante and inv.number_electronic:
                 # Raises (and tells the user) when Hacienda cannot be reached: nothing changes then.
@@ -1829,11 +1908,11 @@ class AccountInvoiceElectronic(models.Model):
         """Issue Replacement, for a document Hacienda rejected: the same document gets a new consecutive and
         key, refers to the rejected key with code 16 ("Sustituye comprobante electrónico rechazado") and is
         sent again. The rejected XMLs stay in the chatter."""
+        api_facturae.check_einvoice_sender(self.env)
         reference_code = self.env.ref('cr_electronic_invoice.ReferenceCode_16')
         for inv in self.filtered(lambda m: m.state_tributacion == 'rechazado'
                                  and m.move_type in ('out_invoice', 'out_refund')):
             old_key = inv.number_electronic
-            old_type = inv.tipo_documento
             old_date = inv._cr_einvoice_issue_date()
             tipo_documento, sequence = inv.get_invoice_sequence()
             if not sequence:
@@ -1847,7 +1926,7 @@ class AccountInvoiceElectronic(models.Model):
                     'state_tributacion': False, 'error_count': 0, 'einvoice_error_detail': False,
                     'state_email': False, 'electronic_invoice_return_message': False}
             reference_document = self.env['reference.document'].search(
-                [('code', '=', REFERENCE_DOCUMENT_CODES.get(old_type))], limit=1)
+                [('code', '=', REJECTED_DOCUMENT_REFERENCE)], limit=1)
             # A credit or debit note keeps its reference to the document it corrects; anything that already
             # refers to another document keeps that reference too.
             if not inv.invoice_id and reference_document and \
@@ -2071,7 +2150,21 @@ class AccountInvoiceElectronic(models.Model):
         # e.g. core's "auto-post similar bills?" suggestion, shown after posting
         return result
 
-    def _cr_einvoice_negative_lines(self):
+    def _cr_corrects_a_ticket(self):
+        """Whether this note corrects a ticket through other notes: a debit note that cancels the credit note of a
+        ticket refers to the credit note, and has no receiver either."""
+        self.ensure_one()
+        note, seen = self, set()
+        while note.tipo_documento in ('NC', 'ND') and note.id not in seen:
+            seen.add(note.id)
+            if note.reference_document_id.code == REFERENCE_DOCUMENT_CODES['TE']:
+                return True
+            note = note.invoice_id
+            if note.tipo_documento == 'TE':
+                return True
+        return False
+
+    def _cr_einvoice_negative_lines(self, skip_downpayments=False):
         """Hacienda takes no negative line. A negative one (a promotion, a loyalty reward, a global discount) is
         sent as a commercial discount (07) of the positive lines with the same taxes, shared by their amounts, so
         the total and the VAT of the document are those of the invoice, and the accounting entry does not change.
@@ -2087,15 +2180,21 @@ class AccountInvoiceElectronic(models.Model):
         units = defaultdict(float)
         for line in self.invoice_line_ids:
             product = line.product_id
-            if line.display_type != 'product' or not line.quantity or (
+            if line.display_type != 'product' or not line._cr_einvoice_has_amount() or (
                     product and (product == refunded_product or product.categ_id.name == 'Otros Cargos')):
+                continue
+            if skip_downpayments and line._cr_is_downpayment_deduction():
                 continue
             price = line.tax_ids.compute_all(
                 line.price_unit, currency, 1, product=product, partner=self.partner_id)['total_excluded']
-            amount = round(round(price, 5) * line.quantity * (1 - line.discount / 100.0), 5)
+            price = round(price, 5)
+            # rounded as the XML does it, so a line covered in full is left at exactly zero
+            line_discount = round(price * line.quantity * line.discount / 100.0, 5)
+            amount = round(round(price * line.quantity, 5) - line_discount, 5)
             taxes = tuple(sorted(line.tax_ids.ids))
             units[taxes] += abs(line.quantity)
-            if amount >= 0 and line.quantity > 0:
+            # by the sign of the price too: a negative line with a 100 % discount adds up to -0.0
+            if price >= 0 and amount >= 0 and line.quantity > 0:
                 positive[taxes].append((line.id, amount))
                 continue
             if product and product in payment_products:
@@ -2119,12 +2218,19 @@ class AccountInvoiceElectronic(models.Model):
             available = sum(value for _line_id, value in targets)
             # The price without taxes is rounded per unit (at most half a rounding each, in the currency of the
             # invoice), so a 100 % promotion may exceed the other lines by that much
-            if amount - available > currency.rounding * (units[taxes] / 2 + 1):
+            tolerance = currency.rounding * (units[taxes] / 2 + 1)
+            if amount - available > tolerance:
                 return {}, set(), self.env._(
                     'The discount "%(name)s" cannot be sent: %(amount)s without taxes, but the lines with the same '
                     'taxes only add up to %(available)s.', name=', '.join(names[taxes]),
                     amount=round(amount, 2), available=round(available, 2))
-            total = min(amount, available)
+            if not amount:
+                continue
+            if available - amount <= max(0.0001, 0.00001 * (units[taxes] + 1)):
+                # a 100 % promotion: nothing is left of the lines, not even 0.00001 (written as "1e-05")
+                discounts.update(targets)
+                continue
+            total = amount
             left = total
             for position, (line_id, value) in enumerate(targets, 1):
                 share = left if position == len(targets) else total * value / available
@@ -2160,8 +2266,17 @@ class AccountInvoiceElectronic(models.Model):
             lambda line: line.product_id.iva_devuelto_tarjeta
             and line.tax_ids and set(line.tax_ids.mapped('iva_tax_code')) == {'04'})
         # account.move.line has no price_tax in Odoo 19: the tax is total - subtotal.
-        iva_devuelto = sum(line.price_total - line.price_subtotal for line in refundable)
-        if iva_devuelto:
+        discounts, negative_ids, _error = self._cr_einvoice_negative_lines()
+        iva_devuelto = 0.0
+        # a negative line is already counted: it is what lowers the lines it discounts
+        for line in refundable.filtered(lambda ln: ln.id not in negative_ids):
+            vat = line.price_total - line.price_subtotal
+            discount = discounts.get(line.id)
+            if discount and line.price_subtotal:
+                # a promotion lowers the VAT charged on the line, and so what is given back
+                vat *= max(1 - discount / line.price_subtotal, 0)
+            iva_devuelto += vat
+        if not self.currency_id.is_zero(iva_devuelto):
             vals = {
                 'move_id': self.id,
                 'name': 'IVA Devuelto',
@@ -2228,6 +2343,13 @@ class AccountInvoiceElectronic(models.Model):
             move_vals['move_type'] = type_override
             move_vals.pop('type_override')
         return move_vals
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        moves = super().create(vals_list)
+        # the receipt text is signed with the company's key: a user's default value must not fill it
+        moves.sudo().filtered('rep_string').rep_string = False
+        return moves
 
     def create_partner_from_xml(self):
         if not self.partner_id and self.xml_supplier_approval:

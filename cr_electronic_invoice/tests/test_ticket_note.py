@@ -77,3 +77,14 @@ class TestTicketNote(TransactionCase):
 
     def test_the_notes_of_an_invoice_keep_it(self):
         self.assertEqual(self._receiver_nodes('NC', '01', 3), ['CodigoActividadReceptor', 'Receptor'])
+
+    def test_the_debit_note_of_a_ticket_credit_note_has_none_either(self):
+        """It refers to the credit note (03), which is the one that refers to the ticket."""
+        credit = self.env['account.move'].create({
+            'move_type': 'out_refund', 'partner_id': self.customer.id, 'tipo_documento': 'NC',
+            'number_electronic': '5' * 50, 'invoice_date': '2026-11-28',
+            'reference_document_id': self.env['reference.document'].search([('code', '=', '04')], limit=1).id})
+        self.assertEqual(self._receiver_nodes('ND', '03', 5, invoice_id=credit.id), [])
+        credit.reference_document_id = self.env['reference.document'].search([('code', '=', '01')], limit=1)
+        self.assertEqual(self._receiver_nodes('ND', '03', 6, invoice_id=credit.id),
+                         ['CodigoActividadReceptor', 'Receptor'], "the credit note of an invoice has a receiver")

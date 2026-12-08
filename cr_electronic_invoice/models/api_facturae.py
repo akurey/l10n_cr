@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.serialization import pkcs12 as crypto_pkcs12
 from cryptography.hazmat.backends import default_backend
 
 from odoo import _, tools
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from xml.sax.saxutils import escape
 from ..xades.context2 import XAdESContext2, PolicyId2, create_xades_epes_signature
 
@@ -193,6 +193,13 @@ last_tokens_expire = {}
 last_tokens_refresh = {}
 
 
+def check_einvoice_sender(env):
+    """Signing with the company's key and talking to Hacienda is for who bills (or an administrator). The scheduled
+    sending, and what the website or a point of sale send through it, run as the system."""
+    if not (env.su or env.user.has_group('account.group_account_invoice') or env.user.has_group('base.group_system')):
+        raise AccessError(_('Only users who invoice may sign electronic documents and send them to Hacienda.'))
+
+
 def get_token_hacienda(inv, tipo_ambiente):
     global last_tokens
     global last_tokens_time
@@ -204,8 +211,10 @@ def get_token_hacienda(inv, tipo_ambiente):
     # token obtained under one environment/credentials would be reused after
     # the user switches environment or fixes the username/password, sending
     # documents with a token that doesn't match where they're being sent.
-    key = (inv.company_id.id, tipo_ambiente, inv.company_id.frm_ws_identificador,
-           inv.company_id.frm_ws_password)
+    check_einvoice_sender(inv.env)
+    # sudo: the password is for administrators to read, and for whoever sends a document to log in with
+    password = inv.company_id.sudo().frm_ws_password
+    key = (inv.company_id.id, tipo_ambiente, inv.company_id.frm_ws_identificador, password)
 
     token = last_tokens.get(key, False)
     token_time = last_tokens_time.get(key, False)
@@ -220,7 +229,7 @@ def get_token_hacienda(inv, tipo_ambiente):
                 'client_secret': '',
                 'grant_type': 'password',
                 'username': inv.company_id.frm_ws_identificador,
-                'password': inv.company_id.frm_ws_password}
+                'password': password}
 
         # establecer el ambiente al cual me voy a conectar
         endpoint = fe_enums.UrlHaciendaToken[tipo_ambiente]
@@ -495,7 +504,7 @@ def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
     # A ticket has no receiver, and neither do the notes that correct one: Hacienda rejects a note whose receiver
     # is not that of the referenced document (-17). 04 is the ticket in the reference document types.
     ticket_note = inv.tipo_documento in ('NC', 'ND') and (
-        tipo_documento_referencia == '04' or inv._name == 'account.move' and inv.invoice_id.tipo_documento == 'TE')
+        tipo_documento_referencia == '04' or inv._name == 'account.move' and inv._cr_corrects_a_ticket())
     if inv.tipo_documento not in ['FEE', 'TE'] and not ticket_note and receiver_activity.code:
         sb.append('<CodigoActividadReceptor>' + receiver_activity.code + '</CodigoActividadReceptor>')
     sb.append('<NumeroConsecutivo>' + inv.number_electronic[21:41] + '</NumeroConsecutivo>')
@@ -1734,6 +1743,8 @@ def load_p12(p12file, password):
         private_key, certificate, _chain = crypto_pkcs12.load_key_and_certificates(
             base64.b64decode(p12file), _password
         )
+        if private_key is None or certificate is None:
+            raise ValueError('the file has no key or no certificate')
     except ValueError:
         raise UserError(_(
             'No se pudo abrir la llave criptográfica de la compañía: el PIN no corresponde al '
