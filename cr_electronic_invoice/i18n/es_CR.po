@@ -4074,3 +4074,24 @@ msgstr ""
 "La factura electrónica de compra (FEC) hace referencia al documento del "
 "proveedor: llená el campo «Referencia de la factura» con su número antes de "
 "emitirla. Hacienda rechaza el documento sin él."
+
+#. module: cr_electronic_invoice
+#: model_terms:ir.ui.view,arch_db:web.external_layout_standard
+#: model_terms:ir.ui.view,arch_db:web.external_layout_boxed
+#: model_terms:ir.ui.view,arch_db:web.external_layout_bold
+#: model_terms:ir.ui.view,arch_db:web.external_layout_striped
+msgid "Phone:"
+msgstr "Teléfono:"
+
+#. module: cr_electronic_invoice
+#: model_terms:ir.ui.view,arch_db:web.external_layout_standard
+#: model_terms:ir.ui.view,arch_db:web.external_layout_boxed
+#: model_terms:ir.ui.view,arch_db:web.external_layout_bold
+#: model_terms:ir.ui.view,arch_db:web.external_layout_striped
+msgid "Email:"
+msgstr "Correo:"
+
+#. module: cr_electronic_invoice
+#: model_terms:ir.ui.view,arch_db:web.external_layout_striped
+msgid "Page:\n                        <span class=\"page\"/>\n                        of\n                        <span class=\"topage\"/>"
+msgstr "Página\n                        <span class=\"page\"/>\n                        de\n                        <span class=\"topage\"/>"
