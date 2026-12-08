@@ -4,9 +4,13 @@ from unittest.mock import patch
 from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import tagged
+from odoo.tools import mute_logger
 
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 from odoo.addons.cr_electronic_invoice.models import api_facturae
+
+# these tests provoke the failures the module logs as errors
+LOGGER = 'odoo.addons.cr_electronic_invoice.models.account_move'
 
 
 @tagged('post_install', '-at_install')
@@ -22,6 +26,7 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
         move.state_tributacion = state
         return move
 
+    @mute_logger(LOGGER)
     def test_a_document_at_hacienda_stays_posted(self):
         for state in ('aceptado', 'recibido', 'procesando'):
             for move_type, note in (('out_invoice', "credit note"), ('out_refund', "debit note")):
@@ -31,6 +36,7 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
                         action()
                 self.assertEqual(move.state, 'posted')
 
+    @mute_logger(LOGGER)
     def test_a_document_hacienda_does_not_have_can_be_cancelled(self):
         for state in (False, 'rechazado', 'error', 'na', 'ne'):
             move = self._posted(state)
@@ -38,6 +44,7 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
             move.button_cancel()
             self.assertEqual(move.state, 'cancel')
 
+    @mute_logger(LOGGER)
     def test_a_document_still_processing_is_not_sent_again_nor_given_up(self):
         move = self._posted('procesando')
         move.write({'number_electronic': '5' * 50, 'einvoice_check_count': 9, 'tipo_documento': 'FE'})
@@ -58,6 +65,7 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
         self.assertEqual(move.state_tributacion, 'procesando')
         self.assertEqual(Mail.search_count([('email_to', '=', 'facturacion@example.com')]), before + 1, "told once")
 
+    @mute_logger(LOGGER)
     def test_one_hacienda_took_and_does_not_list_yet_is_not_sent_again(self):
         move = self._posted('procesando')
         move.write({'number_electronic': '6' * 50, 'tipo_documento': 'FE'})
@@ -81,6 +89,7 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
         move.invalidate_recordset()
         return move
 
+    @mute_logger(LOGGER)
     def test_a_refused_or_failed_query_changes_nothing(self):
         move = self._sent('7')
         with patch.object(api_facturae, 'consulta_clave', return_value={'status': 400, 'ind-estado': 'error'}):
@@ -91,6 +100,7 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
             self.env['account.move']._check_hacienda_for_invoices_company(move.company_id, max_invoices=1000)
         self.assertEqual(move.state_tributacion, 'procesando')
 
+    @mute_logger(LOGGER)
     def test_one_hacienda_may_not_have_is_sent_again_and_stays_protected(self):
         move = self._sent('4')
         move.einvoice_resend = True
@@ -124,6 +134,7 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
                 move._cr_einvoice_resend_unconfirmed()
         self.assertEqual(move.state_tributacion, 'ne')
 
+    @mute_logger(LOGGER)
     def test_no_state_or_one_error_after_long_waiting_keeps_it(self):
         move = self._sent('3')
         move.einvoice_check_count = 50
@@ -133,6 +144,7 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
                 self.env['account.move']._check_hacienda_for_invoices_company(move.company_id, max_invoices=1000)
             self.assertEqual(move.state_tributacion, 'procesando', answer)
 
+    @mute_logger(LOGGER)
     def test_the_queue_gives_every_document_a_turn(self):
         first, second = self._sent('8'), self._sent('9')
         with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
@@ -143,6 +155,7 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
             self.env['account.move']._check_hacienda_for_invoices_company(first.company_id, max_invoices=1)
         self.assertTrue(second.einvoice_checked_at)
 
+    @mute_logger(LOGGER)
     def test_an_old_detail_does_not_stay_on_a_document_hacienda_took(self):
         move = self._posted('ne')
         move.einvoice_error_detail = "An earlier attempt"
