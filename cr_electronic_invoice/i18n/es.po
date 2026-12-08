@@ -4104,3 +4104,17 @@ msgstr "El descuento \"%(name)s\" no se puede enviar: son %(amount)s sin impuest
 #: code:addons/cr_electronic_invoice/models/account_move.py:0
 msgid "No line of the document has an amount: Hacienda takes no document without detail, so it is not sent."
 msgstr "Ninguna línea del comprobante tiene monto: Hacienda no recibe un comprobante sin detalle, así que no se envía."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/api_facturae.py:0
+#, python-format
+msgid "Only users who invoice may sign electronic documents and send them to Hacienda."
+msgstr "Solo quien factura puede firmar comprobantes electrónicos y enviarlos a Hacienda."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/res_company.py:0
+#, python-format
+msgid "Only an administrator may test the connection with Hacienda."
+msgstr "Solo un administrador puede probar la conexión con Hacienda."

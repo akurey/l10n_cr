@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import phonenumbers
 
 from odoo import models, fields, api, _
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.tools import format_date
 
 from . import api_facturae
@@ -272,6 +272,8 @@ class CompanyElectronic(models.Model):
             self.write(to_write)
 
     def test_get_token(self):
+        if not self.env.user.has_group('base.group_system'):
+            raise AccessError(_('Only an administrator may test the connection with Hacienda.'))
         if self.frm_ws_ambiente == 'disabled':
             return
         self.get_expiration_date()

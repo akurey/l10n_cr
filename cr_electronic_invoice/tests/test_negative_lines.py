@@ -329,3 +329,52 @@ class TestNegativeLines(TransactionCase):
             payment = wizard._create_payments()
         self.assertEqual(len(signed), 1)
         self.assertIn(payment.clave, signed[0])
+
+    def test_who_does_not_invoice_neither_signs_nor_reaches_hacienda(self):
+        self.env.company.write({'frm_ws_identificador': 'cpj-prueba', 'frm_ws_password': 'clave de prueba'})
+        invoice, __ = self._send([self._line(1000)])
+        groups = [('base.group_user',), ('base.group_portal',)]
+        if self.env.ref('purchase.group_purchase_user', raise_if_not_found=False):
+            groups.append(('base.group_user', 'purchase.group_purchase_user'))
+        for number, xmlids in enumerate(groups):
+            user = self.env['res.users'].create({
+                'name': "Sin facturación de prueba", 'login': 'sin.facturacion%s@example.com' % number,
+                'group_ids': [Command.set([self.env.ref(xmlid).id for xmlid in xmlids])]})
+            # the recordset of the caller's own call, as an RPC would have it
+            theirs = invoice.with_user(user)
+            signed, sign, __ = self._signing()
+            with sign, patch.object(api_facturae.requests, 'request') as request:
+                for name in ('generate_and_send_invoice', 'action_create_fec', 'send_mrs_to_hacienda',
+                             'action_send_mrs_to_hacienda', 'action_check_hacienda', 'action_cr_einvoice_retry',
+                             'action_cr_einvoice_replace'):
+                    with self.assertRaises(AccessError, msg=name):
+                        getattr(theirs, name)()
+                with self.assertRaises(AccessError):
+                    theirs.generate_and_send_invoices(theirs)
+                with self.assertRaises(AccessError):
+                    api_facturae.get_token_hacienda(theirs, 'api-stag')
+                with self.assertRaises(AccessError):
+                    self.env.company.with_user(user).test_get_token()
+            self.assertFalse(signed)
+            request.assert_not_called()
+
+    def test_the_scheduled_sending_runs_as_the_system(self):
+        invoice, __ = self._send([self._line(1000)])
+        invoice.action_post()
+        self.env.invalidate_all()
+        invoice.write({'xml_comprobante': False, 'state_tributacion': False})
+        self.env.invalidate_all()
+        seller = self.env['res.users'].create({
+            'name': "Vendedor de prueba", 'login': 'vendedor.prueba@example.com',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id])]})
+        signed, sign, token = self._signing()
+        # what the point of sale does for its seller: the same call with the system's rights
+        with sign, token:
+            invoice.with_user(seller).sudo().generate_and_send_invoice()
+        self.assertEqual(len(signed), 1, invoice.einvoice_error_detail)
+
+    def test_a_default_value_does_not_fill_the_receipt_text(self):
+        self.env['ir.default'].set('account.move', 'rep_string', "<Otro/>")
+        invoice, __ = self._send([self._line(1000)])
+        draft = invoice.copy()
+        self.assertFalse(draft.sudo().rep_string)
