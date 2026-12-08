@@ -301,8 +301,9 @@ class AccountInvoiceElectronic(models.Model):
 
     # Activity of whoever issues the voucher: the company on sales, the vendor on purchases (FEC).
     # akcr's IVA report reads it to classify lines as goods or services.
-    economic_activity_id = fields.Many2one("economic.activity",
-                                           string="Issuer Economic Activity", context={'active_test': False})
+    economic_activity_id = fields.Many2one(
+        "economic.activity", string="Issuer Economic Activity", context={'active_test': False},
+        compute='_compute_economic_activity_id', store=True, readonly=False)
 
     economic_activities_ids = fields.Many2many('economic.activity', string='Economic activities',
                                                compute='_compute_economic_activities', context={'active_test': False})
@@ -482,13 +483,19 @@ class AccountInvoiceElectronic(models.Model):
     @api.depends('partner_id', 'company_id', 'move_type')
     @api.onchange('partner_id', 'company_id')
     def _compute_economic_activities(self):
+        # only the choices: reading them must not write on the document, which many users can only read
         for inv in self:
             if inv.move_type in ('in_invoice', 'in_refund'):
-                if inv.partner_id:
-                    inv.economic_activities_ids = inv.partner_id.economic_activities_ids
-                    inv.economic_activity_id = inv.partner_id.activity_id
+                inv.economic_activities_ids = inv.partner_id.economic_activities_ids
             else:
                 inv.economic_activities_ids = self.env['economic.activity'].search([('active', '=', False)])
+
+    @api.depends('partner_id', 'company_id', 'move_type')
+    def _compute_economic_activity_id(self):
+        for inv in self:
+            if inv.move_type in ('in_invoice', 'in_refund'):
+                inv.economic_activity_id = inv.partner_id.activity_id
+            else:
                 inv.economic_activity_id = inv.company_id.activity_id
 
     @api.depends('partner_id', 'company_id', 'move_type', 'tipo_documento')
@@ -2139,6 +2146,8 @@ class AccountInvoiceElectronic(models.Model):
         return (tipo_documento, sequence)
 
     def action_post(self):
+        # an activity configured after the draft was made
+        self.filtered(lambda m: m.is_invoice() and not m.economic_activity_id)._compute_economic_activity_id()
         # 19-port: the form's Confirm button enables Odoo 19's abnormal invoice detection.
         # When an amount or date looks unusual, core posts nothing and returns its
         # "Confirm Entries" dialog (validate.account.move). That return value used to be

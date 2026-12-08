@@ -1474,7 +1474,6 @@ def load_xml_data(invoice, load_lines, account_id, product_id=False, analytic_ac
                                                                                            limit=1)
         activity_id = activity.id
 
-    invoice.economic_activity_id = activity
     invoice.date_issuance = invoice_xml.xpath(
         "inv:FechaEmision", namespaces=namespaces)[0].text
     invoice.invoice_date = invoice.date_issuance
@@ -1546,6 +1545,9 @@ def load_xml_data(invoice, load_lines, account_id, product_id=False, analytic_ac
             raise UserError(_('The provider in the invoice does not exists. ' +
                               'I tried to created without success. Please review it.'))
 
+    # after the supplier, which brings its own activity: the one the document states wins
+    if activity:
+        invoice.economic_activity_id = activity
     # invoice.account_id = partner.property_account_payable_id
     invoice.invoice_payment_term_id = partner.property_supplier_payment_term_id
 
