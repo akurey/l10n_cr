@@ -23,6 +23,9 @@ class TestNegativeLines(TransactionCase):
         super().setUpClass()
         cr = cls.env.ref('base.cr')
         company = cls.env.company
+        # the amounts of these tests are in colones, whatever the currency of the database is
+        cls.crc = cls.env.ref('base.CRC')
+        cls.crc.active = True
         group = cls.env['account.tax.group'].create(
             {'name': "IVA de prueba", 'company_id': company.id, 'country_id': cr.id})
         values = {'type_tax_use': 'sale', 'tax_code': '01', 'tax_group_id': group.id, 'company_id': company.id,
@@ -59,7 +62,7 @@ class TestNegativeLines(TransactionCase):
         consecutive = '002000010100000%05d' % next(SEQUENCE)
         invoice = self.env['account.move'].create({
             'move_type': 'out_refund' if document == 'NC' else 'out_invoice', 'partner_id': self.customer.id,
-            'tipo_documento': document, 'invoice_date': '2026-11-28',
+            'tipo_documento': document, 'invoice_date': '2026-11-28', 'currency_id': self.crc.id,
             'number_electronic': '506281126003101123456' + consecutive + '100000009',
             'sequence': consecutive, 'invoice_line_ids': lines,
         })
