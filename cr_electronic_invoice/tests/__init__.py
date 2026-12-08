@@ -26,3 +26,4 @@ from . import test_ui_texts
 from . import test_tipo_cambio
 from . import test_negative_lines
 from . import test_ticket_note
+from . import test_economic_activity

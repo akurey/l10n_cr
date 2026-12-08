@@ -1,5 +1,5 @@
 import base64
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from odoo import Command
 from odoo.exceptions import UserError
@@ -11,6 +11,7 @@ from odoo.addons.cr_electronic_invoice.models import api_facturae
 
 # these tests provoke the failures the module logs as errors
 LOGGER = 'odoo.addons.cr_electronic_invoice.models.account_move'
+API_LOGGER = 'odoo.addons.cr_electronic_invoice.models.api_facturae'
 
 
 @tagged('post_install', '-at_install')
@@ -176,3 +177,50 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
         move.einvoice_error_detail = "An earlier attempt"
         move.state_tributacion = 'procesando'
         self.assertFalse(move.einvoice_error_detail)
+
+    def _document(self, state, digit, move_type='out_invoice', document='FE'):
+        move = self._posted(state, move_type)
+        move.write({'number_electronic': digit * 50, 'tipo_documento': document})
+        self.env['ir.attachment'].create({
+            'name': 'FE.xml', 'datas': base64.b64encode(b'<FacturaElectronica/>'), 'res_model': 'account.move',
+            'res_id': move.id, 'res_field': 'xml_comprobante', 'mimetype': 'text/xml',
+        })
+        move.invalidate_recordset()
+        return move
+
+    def test_a_query_that_was_not_answered_does_not_say_hacienda_lacks_the_document(self):
+        for code in (401, 403, 408, 429, 404):
+            with patch.object(api_facturae.requests, 'get', return_value=Mock(status_code=code, reason="no")), \
+                    mute_logger(API_LOGGER):
+                answer = api_facturae.consulta_clave('1' * 50, 'token', 'api-stag')
+            # only a refusal about the document itself says it is not there
+            self.assertEqual(answer['status'], 400 if code == 404 else code)
+            self.assertEqual('ind-estado' in answer, code == 404)
+
+    @mute_logger(LOGGER, API_LOGGER)
+    def test_the_check_button_keeps_the_state_when_the_query_is_refused(self):
+        for state, digit in ((False, '1'), ('ne', '2'), ('procesando', '3')):
+            move = self._document(state, digit)
+            with patch.object(api_facturae, 'consulta_clave', return_value={'status': 400, 'ind-estado': 'error'}):
+                api_facturae.consulta_documentos(move, move, 'api-stag', 'token', False, False)
+            self.assertEqual(move.state_tributacion, state)
+
+    @mute_logger(LOGGER, API_LOGGER)
+    def test_a_purchase_hacienda_answers_for_is_no_longer_never_received(self):
+        """200 without a state yet: they have it, so it cannot be cancelled."""
+        move = self._document('ne', '4', move_type='in_invoice', document='FEC')
+        with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
+                patch.object(api_facturae, 'consulta_clave', return_value={'status': 200, 'ind-estado': None}):
+            self.env['account.move']._check_hacienda_for_invoices_company(move.company_id, max_invoices=1000)
+        self.assertEqual(move.state_tributacion, 'procesando')
+        with self.assertRaises(UserError), self.env.cr.savepoint():
+            move.button_draft()
+
+    @mute_logger(LOGGER, API_LOGGER)
+    def test_a_query_that_goes_unanswered_is_counted_and_keeps_the_state(self):
+        move = self._document('procesando', '5')
+        move.einvoice_check_count = 3
+        with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
+                patch.object(api_facturae, 'consulta_clave', return_value={'status': 403, 'text': 'no'}):
+            self.env['account.move']._check_hacienda_for_invoices_company(move.company_id, max_invoices=1000)
+        self.assertEqual((move.state_tributacion, move.einvoice_check_count), ('procesando', 4))

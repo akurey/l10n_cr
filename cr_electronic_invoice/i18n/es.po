@@ -4172,3 +4172,19 @@ msgstr "La consulta a Hacienda sigue fallando: %s"
 #: code:addons/cr_electronic_invoice/models/account_move.py:0
 msgid "Hacienda answers without a state after %s checks."
 msgstr "Hacienda responde sin un estado después de %s consultas."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "The line \"%s\" has the discount code 99: write what the discount is."
+msgstr "La línea \"%s\" tiene el código de descuento 99: escriba de qué es el descuento."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid ""
+"The line \"%s\" brings one discount code too many: a line of the electronic "
+"document takes 5 discounts at most."
+msgstr ""
+"La línea \"%s\" trae un código de descuento de más: una línea del comprobante "
+"electrónico admite como máximo 5 descuentos."
