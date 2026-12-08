@@ -634,6 +634,8 @@ def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
                 sb.append("<Descuento>")
                 sb.append("<MontoDescuento>" + str(extra["montoDescuento"]) + "</MontoDescuento>")
                 sb.append("<CodigoDescuento>" + extra["codigoDescuento"] + "</CodigoDescuento>")
+                if extra.get("codigoDescuentoOTRO"):
+                    sb.append("<CodigoDescuentoOTRO>" + str(extra["codigoDescuentoOTRO"]) + "</CodigoDescuentoOTRO>")
                 sb.append("<NaturalezaDescuento>" + extra["naturalezaDescuento"] + "</NaturalezaDescuento>")
                 sb.append("</Descuento>")
 

@@ -25,6 +25,10 @@ _logger = logging.getLogger(__name__)
 # Discount code (CodigoDescuento) sent when the line has none: "Descuento Comercial".
 DEFAULT_DISCOUNT_CODE = '07'
 DEFAULT_DISCOUNT_NATURE = 'Descuento Comercial'
+# Gifts and bonuses: their VAT is charged on the amount before the discount, which a negative line does not carry
+CODES_NOT_FOR_NEGATIVE_LINES = ('01', '02', '03')
+# A line takes up to 5 discounts, and one of them may be its own
+MAX_SHARED_DISCOUNTS = 4
 
 EXONERATION_FISCAL_POSITION = "Exonerado 13%"
 # Authorization types whose exoneration cites the article and clause of the law (Articulo and Inciso in the XML,
@@ -1334,6 +1338,8 @@ class AccountInvoiceElectronic(models.Model):
                         continue
 
                     shared_discounts, negative_ids, negative_error = inv._cr_einvoice_negative_lines()
+                    shared_codes = {} if negative_error else inv._cr_einvoice_shared_by_code(
+                        shared_discounts, negative_ids)
                     if negative_error:
                         inv._cr_einvoice_fail(negative_error)
                         continue
@@ -1550,25 +1556,28 @@ class AccountInvoiceElectronic(models.Model):
                                 # wants the VAT of the full amount, assumed by the issuer (-45).
                                 line["codigoDescuento"] = inv_line.discount_code_id.code or DEFAULT_DISCOUNT_CODE
                                 if inv_line.discount_code_id.code == "99":
-                                    line["codigoDescuentoOTRO"] = inv_line.other_discount_code
-                                    line["naturalezaDescuento"] = inv_line.other_discount_code
+                                    line["codigoDescuentoOTRO"] = escape((inv_line.other_discount_code or '')[:100])
+                                    line["naturalezaDescuento"] = escape((inv_line.other_discount_code or '')[:80])
                                 else:
                                     line["naturalezaDescuento"] = inv_line.discount_code_id.name or DEFAULT_DISCOUNT_NATURE
                                 line["porcentajeDescuento"] = inv_line.discount or 0.0
 
                             if shared:
                                 total_descuento += shared
-                                if line.get("codigoDescuento") == DEFAULT_DISCOUNT_CODE:
-                                    line["montoDescuento"] = round(line["montoDescuento"] + shared, 5)
-                                elif line.get("montoDescuento"):
-                                    # Its own discount has another code: this one goes in a block of its own
-                                    line["descuentosAdicionales"] = [{"montoDescuento": shared,
-                                                                      "codigoDescuento": DEFAULT_DISCOUNT_CODE,
-                                                                      "naturalezaDescuento": DEFAULT_DISCOUNT_NATURE}]
-                                else:
-                                    line["montoDescuento"] = shared
-                                    line["codigoDescuento"] = DEFAULT_DISCOUNT_CODE
-                                    line["naturalezaDescuento"] = DEFAULT_DISCOUNT_NATURE
+                                for code, nature, other, amount in shared_codes[inv_line.id]:
+                                    # 99 describes itself: two of them are never added together
+                                    if line.get("codigoDescuento") == code and code != '99':
+                                        line["montoDescuento"] = round(line["montoDescuento"] + amount, 5)
+                                        continue
+                                    block = {"montoDescuento": amount, "codigoDescuento": code,
+                                             "naturalezaDescuento": nature}
+                                    if other:
+                                        block["codigoDescuentoOTRO"] = other
+                                    if line.get("montoDescuento"):
+                                        # Its own discount has another code: this one goes in a block of its own
+                                        line.setdefault("descuentosAdicionales", []).append(block)
+                                    else:
+                                        line.update(block)
 
                             # Se generan los impuestos
                             taxes = dict([])
@@ -2277,8 +2286,9 @@ class AccountInvoiceElectronic(models.Model):
 
     def _cr_einvoice_negative_lines(self, skip_downpayments=False):
         """Hacienda takes no negative line. A negative one (a promotion, a loyalty reward, a global discount) is
-        sent as a commercial discount (07) of the positive lines with the same taxes, shared by their amounts, so
-        the total and the VAT of the document are those of the invoice, and the accounting entry does not change.
+        sent as a discount of the positive lines with the same taxes, shared by their amounts, so the total and the
+        VAT of the document are those of the invoice, and the accounting entry does not change. Its code is the one
+        of the negative line, or the commercial one (07) when it has none.
 
         Returns ({positive line id: discount without taxes}, ids of the negative lines, error message or False).
         What is not a discount (a gift card or eWallet payment, a down payment, a returned product) or does not fit
@@ -2288,7 +2298,7 @@ class AccountInvoiceElectronic(models.Model):
         refunded_product = self._iva_devuelto_product()
         payment_products = self._cr_einvoice_payment_products()
         positive, negative, names, negative_ids = defaultdict(list), defaultdict(float), defaultdict(list), set()
-        units = defaultdict(float)
+        units, codes = defaultdict(float), defaultdict(set)
         for line in self.invoice_line_ids:
             product = line.product_id
             if line.display_type != 'product' or not line._cr_einvoice_has_amount() or (
@@ -2316,6 +2326,15 @@ class AccountInvoiceElectronic(models.Model):
             if line.quantity < 0:
                 return {}, set(), self.env._('The line "%s" has a negative quantity: a return needs its own credit note.',
                                     line.name)
+            code = line.discount_code_id.code or DEFAULT_DISCOUNT_CODE
+            other = (line.other_discount_code or '').strip() if code == '99' else ''
+            if code == '99' and not other:
+                return {}, set(), self.env._('The line "%s" has the discount code 99: write what the discount is.',
+                                    line.name)
+            codes[taxes].add((DEFAULT_DISCOUNT_CODE if code in CODES_NOT_FOR_NEGATIVE_LINES else code, other))
+            if len(codes[taxes]) > MAX_SHARED_DISCOUNTS:
+                return {}, set(), self.env._('The line "%s" brings one discount code too many: a line of the electronic '
+                                    'document takes 5 discounts at most.', line.name)
             negative[taxes] -= amount
             names[taxes].append(line.name or '')
             negative_ids.add(line.id)
@@ -2345,6 +2364,34 @@ class AccountInvoiceElectronic(models.Model):
                 discounts[line_id] = share
                 left -= share
         return discounts, negative_ids, False
+
+    def _cr_einvoice_shared_by_code(self, shared, negative_ids):
+        """Split the discount each positive line takes among the codes of the negative lines with its taxes, in the
+        proportion of their amounts: {positive line id: [(code, nature, other code, amount)]}."""
+        self.ensure_one()
+        amounts = defaultdict(dict)
+        for line in self.invoice_line_ids.filtered(lambda ln: ln.id in negative_ids):
+            code, nature, other = line.discount_code_id.code, line.discount_code_id.name, False
+            if not code or code in CODES_NOT_FOR_NEGATIVE_LINES:
+                code, nature = DEFAULT_DISCOUNT_CODE, DEFAULT_DISCOUNT_NATURE
+            elif code == '99':
+                text = line.other_discount_code.strip()
+                nature, other = text[:80], escape(text[:100])
+            key = (code, escape(nature or DEFAULT_DISCOUNT_NATURE), other)
+            taxes = tuple(sorted(line.tax_ids.ids))
+            amounts[taxes][key] = amounts[taxes].get(key, 0.0) + abs(line.price_subtotal)
+        result = {}
+        for line in self.invoice_line_ids.filtered(lambda ln: shared.get(ln.id)):
+            codes = amounts.get(tuple(sorted(line.tax_ids.ids))) or {
+                (DEFAULT_DISCOUNT_CODE, DEFAULT_DISCOUNT_NATURE, False): 1.0}
+            total, left, parts = sum(codes.values()), shared[line.id], []
+            for position, (key, amount) in enumerate(codes.items(), 1):
+                part = left if position == len(codes) else round(shared[line.id] * amount / total, 5) if total else 0.0
+                left = round(left - part, 5)
+                if part:
+                    parts.append((*key, part))
+            result[line.id] = parts
+        return result
 
     def _cr_einvoice_payment_products(self):
         """Products of the lines that pay with a gift card or an eWallet (when loyalty is installed)."""

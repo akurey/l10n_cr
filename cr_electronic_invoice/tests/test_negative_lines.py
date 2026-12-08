@@ -389,3 +389,32 @@ class TestNegativeLines(TransactionCase):
         invoice, __ = self._send([self._line(1000)])
         draft = invoice.copy()
         self.assertFalse(draft.sudo().rep_string)
+
+    def test_a_discount_keeps_the_code_of_its_line(self):
+        """A volume discount is sent as 04 and a promotion as 06; each keeps its own block."""
+        volume = self.env['discount.code'].search([('code', '=', '04')], limit=1)
+        promotion = self.env['discount.code'].search([('code', '=', '06')], limit=1)
+        invoice, xml = self._send([
+            self._line(11300), self._line(5650),
+            self._line(-1130, product=self.promo, discount_code_id=volume.id),
+            self._line(-565, product=self.promo, discount_code_id=promotion.id)])
+        blocks = [self._discounts(line) for line in self._nodes(xml, 'LineaDetalle')]
+        self.assertEqual([[code for code, _amount in block] for block in blocks], [['04', '06'], ['04', '06']])
+        totals = {code: sum(amount for block in blocks for c, amount in block if c == code) for code in ('04', '06')}
+        self.assertAlmostEqual(totals['04'], 1000.0, places=2)
+        self.assertAlmostEqual(totals['06'], 500.0, places=2)
+        self._assert_adds_up(invoice, xml)
+
+    def test_the_codes_a_negative_line_cannot_carry(self):
+        """A bonus is sent as a commercial discount; 99 needs its text, which is sent escaped."""
+        bonus = self.env['discount.code'].search([('code', '=', '03')], limit=1)
+        invoice, xml = self._send([self._line(11300), self._line(-1130, product=self.promo, discount_code_id=bonus.id)])
+        self.assertEqual([code for code, _amount in self._discounts(self._nodes(xml, 'LineaDetalle')[0])], ['07'])
+        other = self.env['discount.code'].search([('code', '=', '99')], limit=1)
+        invoice, xml = self._send([self._line(11300), self._line(
+            -1130, product=self.promo, discount_code_id=other.id, other_discount_code="Promo vinos & quesos")])
+        self.assertEqual([code for code, _amount in self._discounts(self._nodes(xml, 'LineaDetalle')[0])], ['99'])
+        self._assert_adds_up(invoice, xml)
+        invoice, xml = self._send([self._line(11300), self._line(-1130, product=self.promo, discount_code_id=other.id)])
+        self.assertIsNone(xml)
+        self.assertIn('99', invoice.einvoice_error_detail)
