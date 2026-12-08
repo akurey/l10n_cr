@@ -634,6 +634,8 @@ def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
                 sb.append("<Descuento>")
                 sb.append("<MontoDescuento>" + str(extra["montoDescuento"]) + "</MontoDescuento>")
                 sb.append("<CodigoDescuento>" + extra["codigoDescuento"] + "</CodigoDescuento>")
+                if extra.get("codigoDescuentoOTRO"):
+                    sb.append("<CodigoDescuentoOTRO>" + str(extra["codigoDescuentoOTRO"]) + "</CodigoDescuentoOTRO>")
                 sb.append("<NaturalezaDescuento>" + extra["naturalezaDescuento"] + "</NaturalezaDescuento>")
                 sb.append("</Descuento>")
 
@@ -1232,6 +1234,11 @@ class StringBuilder:
         return self._file_str.getvalue()
 
 
+# The query itself was not answered (session expired, not allowed, slow, too many requests): none of these
+# says whether Hacienda has the document.
+QUERY_NOT_ANSWERED = (401, 403, 408, 429)
+
+
 def consulta_clave(clave, token, tipo_ambiente):
     endpoint = fe_enums.UrlHaciendaRecepcion[tipo_ambiente] + clave
 
@@ -1253,7 +1260,7 @@ def consulta_clave(clave, token, tipo_ambiente):
         response_json = {'status': 200,
                          'ind-estado': response.json().get('ind-estado'),
                          'respuesta-xml': response.json().get('respuesta-xml')}
-    elif 400 <= response.status_code <= 499:
+    elif 400 <= response.status_code <= 499 and response.status_code not in QUERY_NOT_ANSWERED:
         _logger.error('FECR - 400 - consulta_clave failed.  error: %s reason: %s',
                       response.status_code, response.reason)
         response_json = {'status': 400, 'ind-estado': 'error'}
@@ -1327,8 +1334,8 @@ def consulta_documentos(self, inv, env, token_m_h, date_cr, xml_firmado):
         _logger.warning('E-INV CR - Hacienda gave no state for %s: %s', clave, response_json.get('status'))
         return
 
-    if response_json.get('status') == 400 and inv.state_tributacion in ('aceptado', 'rechazado', 'recibido', 'procesando'):
-        # The query was refused (not listed yet, or the session expired): that is no news about a document they hold
+    if response_json.get('status') == 400:
+        # Hacienda refused the query (the document is not listed): that is no news about it, whatever its state
         _logger.warning('E-INV CR - %s keeps its state: Hacienda refused the query', clave)
         return
 
@@ -1472,7 +1479,6 @@ def load_xml_data(invoice, load_lines, account_id, product_id=False, analytic_ac
                                                                                            limit=1)
         activity_id = activity.id
 
-    invoice.economic_activity_id = activity
     invoice.date_issuance = invoice_xml.xpath(
         "inv:FechaEmision", namespaces=namespaces)[0].text
     invoice.invoice_date = invoice.date_issuance
@@ -1544,6 +1550,9 @@ def load_xml_data(invoice, load_lines, account_id, product_id=False, analytic_ac
             raise UserError(_('The provider in the invoice does not exists. ' +
                               'I tried to created without success. Please review it.'))
 
+    # after the supplier, which brings its own activity: the one the document states wins
+    if activity:
+        invoice.economic_activity_id = activity
     # invoice.account_id = partner.property_account_payable_id
     invoice.invoice_payment_term_id = partner.property_supplier_payment_term_id
 
