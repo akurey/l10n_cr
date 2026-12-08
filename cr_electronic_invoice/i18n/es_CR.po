@@ -4160,3 +4160,9 @@ msgstr "%s está en Hacienda (aceptado o en proceso): no se puede cancelar ni pa
 #, python-format
 msgid "Hacienda is still processing the electronic document %s"
 msgstr "Hacienda sigue procesando el comprobante electrónico %s"
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "The query to Hacienda keeps failing: %s"
+msgstr "La consulta a Hacienda sigue fallando: %s"

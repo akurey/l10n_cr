@@ -70,3 +70,67 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
                 patch.object(api_facturae, 'consulta_clave', return_value={'status': 400}):
             self.env['account.move']._check_hacienda_for_invoices_company(move.company_id, max_invoices=1000)
         self.assertEqual(move.state_tributacion, 'procesando')
+
+    def _sent(self, number):
+        move = self._posted('procesando')
+        move.write({'number_electronic': number * 50, 'tipo_documento': 'FE'})
+        self.env['ir.attachment'].create({
+            'name': 'FE.xml', 'datas': base64.b64encode(b'<FacturaElectronica/>'), 'res_model': 'account.move',
+            'res_id': move.id, 'res_field': 'xml_comprobante', 'mimetype': 'text/xml',
+        })
+        move.invalidate_recordset()
+        return move
+
+    def test_a_refused_or_failed_query_changes_nothing(self):
+        move = self._sent('7')
+        with patch.object(api_facturae, 'consulta_clave', return_value={'status': 400, 'ind-estado': 'error'}):
+            api_facturae.consulta_documentos(move, move, 'api-stag', 'token', False, False)
+        self.assertEqual(move.state_tributacion, 'procesando')
+        with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
+                patch.object(api_facturae, 'consulta_clave', side_effect=ValueError("not JSON")):
+            self.env['account.move']._check_hacienda_for_invoices_company(move.company_id, max_invoices=1000)
+        self.assertEqual(move.state_tributacion, 'procesando')
+
+    def test_one_hacienda_may_not_have_is_sent_again_and_stays_protected(self):
+        move = self._sent('4')
+        move.einvoice_resend = True
+        sent = []
+        answers = [api_facturae.HaciendaUnavailable("down"), {'status': 202, 'text': ''}]
+
+        def send(inv, token, date, xml, env):
+            sent.append(xml)
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
+                patch.object(api_facturae, 'send_xml_fe', send):
+            move._cr_einvoice_resend_unconfirmed()
+            self.assertTrue(move.einvoice_resend)
+            self.assertEqual(move.state_tributacion, 'procesando')
+            move._cr_einvoice_resend_unconfirmed()
+        self.assertFalse(move.einvoice_resend)
+        self.assertEqual(move.state_tributacion, 'procesando')
+        self.assertEqual(sent[-1], b'<FacturaElectronica/>', "the signed XML, encoded only once")
+        move.einvoice_resend = True
+        with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
+                patch.object(api_facturae, 'send_xml_fe', return_value={'status': 400, 'text': "No"}):
+            move._cr_einvoice_resend_unconfirmed()
+        self.assertEqual(move.state_tributacion, 'ne')
+
+    def test_the_queue_gives_every_document_a_turn(self):
+        first, second = self._sent('8'), self._sent('9')
+        with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
+                patch.object(api_facturae, 'consulta_clave', return_value={'status': 500}):
+            self.env['account.move']._check_hacienda_for_invoices_company(first.company_id, max_invoices=1)
+            self.assertTrue(first.einvoice_checked_at)
+            self.assertFalse(second.einvoice_checked_at)
+            self.env['account.move']._check_hacienda_for_invoices_company(first.company_id, max_invoices=1)
+        self.assertTrue(second.einvoice_checked_at)
+
+    def test_an_old_detail_does_not_stay_on_a_document_hacienda_took(self):
+        move = self._posted('ne')
+        move.einvoice_error_detail = "An earlier attempt"
+        move.state_tributacion = 'procesando'
+        self.assertFalse(move.einvoice_error_detail)

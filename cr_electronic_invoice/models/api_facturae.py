@@ -1327,6 +1327,11 @@ def consulta_documentos(self, inv, env, token_m_h, date_cr, xml_firmado):
         _logger.warning('E-INV CR - Hacienda gave no state for %s: %s', clave, response_json.get('status'))
         return
 
+    if response_json.get('status') == 400 and inv.state_tributacion in ('aceptado', 'rechazado', 'recibido', 'procesando'):
+        # The query was refused (not listed yet, or the session expired): that is no news about a document they hold
+        _logger.warning('E-INV CR - %s keeps its state: Hacienda refused the query', clave)
+        return
+
     # Siempre sin importar el estado se actualiza la fecha de acuerdo a la devuelta por Hacienda y
     # se carga el xml devuelto por Hacienda
     # The state before this check decides below whether the acceptance e-mail goes out: reading it again after

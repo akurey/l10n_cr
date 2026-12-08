@@ -287,6 +287,8 @@ class AccountInvoiceElectronic(models.Model):
     ignore_total_difference = fields.Boolean(string="Ignore Difference in Totals", default=False)
 
     error_count = fields.Integer(string="Number of errors", default="0", copy=False)
+    einvoice_checked_at = fields.Datetime(copy=False, readonly=True)  # last status query
+    einvoice_resend = fields.Boolean(copy=False, readonly=True)  # "processing" Hacienda may not have
     einvoice_error_detail = fields.Text(
         string="Error Detail", readonly=True, copy=False,
         help="Why the electronic document is not accepted yet: what failed, and whether it is retried "
@@ -972,7 +974,7 @@ class AccountInvoiceElectronic(models.Model):
              ('state', '=', 'posted'),
              ('company_id', '=', company.id),
              ('state_tributacion', 'in', ('recibido', 'procesando', 'ne'))],  # , 'error'
-            order='write_date, id', limit=max_invoices)
+            order='einvoice_checked_at asc nulls first, id', limit=max_invoices)
 
         in_invoices = self.env['account.move'].search(
             [('move_type', '=', 'in_invoice'),
@@ -980,7 +982,7 @@ class AccountInvoiceElectronic(models.Model):
              ('state', '=', 'posted'),
              ('company_id', '=', company.id),
              ('state_tributacion', 'in', ('procesando', 'ne', 'error'))],
-            order='write_date, id', limit=max_invoices)
+            order='einvoice_checked_at asc nulls first, id', limit=max_invoices)
 
         invoices = out_invoices | in_invoices
 
@@ -992,6 +994,8 @@ class AccountInvoiceElectronic(models.Model):
         for i in invoices:
             try:
                 current_invoice += 1
+                i.einvoice_checked_at = fields.Datetime.now()
+                estado_m_h = None
                 _logger.info(_('E-INV CR - Consult Hacienda - Invoice %s / %s  -  number:%s'),
                              current_invoice, total_invoices, i.number_electronic)
 
@@ -1120,6 +1124,13 @@ class AccountInvoiceElectronic(models.Model):
                     _logger.exception('E-INV CR - %s was accepted; what follows the acceptance failed',
                                       i.number_electronic)
                     continue
+                if i.state_tributacion in EINVOICE_IN_PROCESS_STATES and \
+                        estado_m_h in (None, *EINVOICE_IN_PROCESS_STATES):
+                    _logger.exception('E-INV CR - %s keeps its state: the query failed', i.number_electronic)
+                    i.error_count += 1
+                    if i.error_count >= MAX_SEND_ATTEMPTS and not i.einvoice_error_detail:
+                        i._cr_einvoice_tell_still_processing(_('The query to Hacienda keeps failing: %s', error))
+                    continue
                 i._cr_einvoice_fail(_('Warning!.\n Error in _check_hacienda_for_invoices: ') + str(error))
                 continue
 
@@ -1168,6 +1179,10 @@ class AccountInvoiceElectronic(models.Model):
     def _send_invoices_to_hacienda(self, max_invoices=10):  # cron
         _logger.debug('E-INV CR - Ejecutando _send_invoices_to_hacienda')
         for company in self.env['res.company'].search([]):
+            if company.frm_ws_ambiente != 'disabled':
+                self.with_company(company).search([
+                    ('company_id', '=', company.id), ('state', '=', 'posted'), ('einvoice_resend', '=', True),
+                ], order='id', limit=max_invoices)._cr_einvoice_resend_unconfirmed()
             days_left = company.get_days_left()
             invoices = self.with_company(company).env['account.move'].search(
                 [('move_type', 'in', ['out_invoice', 'out_refund']),
@@ -1203,6 +1218,29 @@ class AccountInvoiceElectronic(models.Model):
                     )
                     inv.write({'einvoice_error_detail': message, 'state_tributacion': 'error'})
         _logger.info('E-INV CR - _send_invoices_to_hacienda - Completed Successfully')
+
+    def _cr_einvoice_resend_unconfirmed(self):
+        """Send again the signed XML of a document marked "processing" that Hacienda may never have got. It keeps that
+        state, so it cannot be cancelled meanwhile, until Hacienda says it does not take it."""
+        for inv in self:
+            if inv.state_tributacion != 'procesando' or not inv.xml_comprobante:
+                inv.einvoice_resend = False
+                continue
+            try:
+                token = api_facturae.get_token_hacienda(inv, inv.company_id.frm_ws_ambiente)
+                answer = api_facturae.send_xml_fe(inv, token, inv.date_issuance,
+                                                  base64.b64decode(inv.xml_comprobante),
+                                                  inv.company_id.frm_ws_ambiente)
+            except Exception:
+                _logger.exception('E-INV CR - %s could not be sent again, tried later', inv.number_electronic)
+                continue
+            status, text = answer.get('status'), answer.get('text') or ''
+            if 200 <= status <= 299 or 'ya fue recibido anteriormente' in text:
+                inv.einvoice_resend = False
+            elif status == 400:
+                inv.write({'einvoice_resend': False})
+                inv._cr_einvoice_fail(text or _('Hacienda refused the document (HTTP %s).', status),
+                                      state='error' if inv.tipo_documento == 'FEC' else 'ne')
 
     def generate_and_send_invoice(self):
         api_facturae.check_einvoice_sender(self.env)
@@ -1716,7 +1754,7 @@ class AccountInvoiceElectronic(models.Model):
 
                     _logger.info('E-INV CR - SIGNED XML:%s', inv.fname_xml_comprobante)
                 else:
-                    xml_firmado = inv.xml_comprobante
+                    xml_firmado = base64.b64decode(inv.xml_comprobante)
 
                 # Get token from Hacienda
                 token_m_h = api_facturae.get_token_hacienda(inv, inv.company_id.frm_ws_ambiente)
@@ -1814,7 +1852,8 @@ class AccountInvoiceElectronic(models.Model):
             except Exception:
                 # The document keeps its new state; only the alert is lost, and the log says so.
                 _logger.exception('E-INV CR - could not alert the company about %s', move.number_electronic)
-            if state == 'aceptado' and move.einvoice_error_detail:
+            taken = state in EINVOICE_IN_PROCESS_STATES and previous.get(move.id) not in EINVOICE_IN_PROCESS_STATES
+            if (state == 'aceptado' or taken) and move.einvoice_error_detail:
                 move.einvoice_error_detail = False
 
     def _cr_einvoice_fail(self, detail, state='error'):
