@@ -40,7 +40,7 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
 
     def test_a_document_still_processing_is_not_sent_again_nor_given_up(self):
         move = self._posted('procesando')
-        move.write({'number_electronic': '5' * 50, 'error_count': 9, 'tipo_documento': 'FE'})
+        move.write({'number_electronic': '5' * 50, 'einvoice_check_count': 9, 'tipo_documento': 'FE'})
         self.env['ir.attachment'].create({
             'name': 'FE.xml', 'datas': base64.b64encode(b'<FacturaElectronica/>'), 'res_model': 'account.move',
             'res_id': move.id, 'res_field': 'xml_comprobante', 'mimetype': 'text/xml',
@@ -116,8 +116,22 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
         move.einvoice_resend = True
         with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
                 patch.object(api_facturae, 'send_xml_fe', return_value={'status': 400, 'text': "No"}):
-            move._cr_einvoice_resend_unconfirmed()
+            with patch.object(api_facturae, 'consulta_clave', return_value={'status': 200}):
+                move._cr_einvoice_resend_unconfirmed()
+            self.assertEqual(move.state_tributacion, 'procesando', "Hacienda has it after all")
+            move.einvoice_resend = True
+            with patch.object(api_facturae, 'consulta_clave', return_value={'status': 400}):
+                move._cr_einvoice_resend_unconfirmed()
         self.assertEqual(move.state_tributacion, 'ne')
+
+    def test_no_state_or_one_error_after_long_waiting_keeps_it(self):
+        move = self._sent('3')
+        move.einvoice_check_count = 50
+        for answer in ({'status': 200}, {'status': 200, 'ind-estado': 'error'}):
+            with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
+                    patch.object(api_facturae, 'consulta_clave', return_value=answer):
+                self.env['account.move']._check_hacienda_for_invoices_company(move.company_id, max_invoices=1000)
+            self.assertEqual(move.state_tributacion, 'procesando', answer)
 
     def test_the_queue_gives_every_document_a_turn(self):
         first, second = self._sent('8'), self._sent('9')

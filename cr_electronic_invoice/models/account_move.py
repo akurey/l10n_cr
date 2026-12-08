@@ -289,6 +289,7 @@ class AccountInvoiceElectronic(models.Model):
     error_count = fields.Integer(string="Number of errors", default="0", copy=False)
     einvoice_checked_at = fields.Datetime(copy=False, readonly=True)  # last status query
     einvoice_resend = fields.Boolean(copy=False, readonly=True)  # "processing" Hacienda may not have
+    einvoice_check_count = fields.Integer(copy=False, readonly=True)  # queries without a final answer, not errors
     einvoice_error_detail = fields.Text(
         string="Error Detail", readonly=True, copy=False,
         help="Why the electronic document is not accepted yet: what failed, and whether it is retried "
@@ -1029,6 +1030,13 @@ class AccountInvoiceElectronic(models.Model):
                 if status == 200:
                     estado_m_h = response_json.get('ind-estado')
                     _logger.info('E-INV CR - Document Status: %s', estado_m_h)
+                    if not estado_m_h:
+                        if i.state_tributacion in EINVOICE_IN_PROCESS_STATES:
+                            i.einvoice_check_count += 1
+                            if i.einvoice_check_count >= MAX_SEND_ATTEMPTS and not i.einvoice_error_detail:
+                                i._cr_einvoice_tell_still_processing(_(
+                                    'Hacienda answers without a state after %s checks.', i.einvoice_check_count))
+                        continue
                 elif status == 400:
                     estado_m_h = response_json.get('ind-estado')
                     _logger.warning('E-INV CR - Document: %s not found in Hacienda. Status: %s',
@@ -1097,15 +1105,18 @@ class AccountInvoiceElectronic(models.Model):
                     i.message_post(subject='Error', body=xml_errors)
                 else:
                     if estado_m_h in EINVOICE_IN_PROCESS_STATES:
-                        i.error_count += 1
+                        i.einvoice_check_count += 1
                         i.state_tributacion = 'procesando'
-                        if i.error_count >= MAX_SEND_ATTEMPTS and not i.einvoice_error_detail:
+                        if i.einvoice_check_count >= MAX_SEND_ATTEMPTS and not i.einvoice_error_detail:
                             i._cr_einvoice_tell_still_processing(_(
                                 'Hacienda keeps answering "%(state)s" for the document after %(count)s checks.',
-                                state=estado_m_h, count=i.error_count))
+                                state=estado_m_h, count=i.einvoice_check_count))
                     elif i.error_count >= MAX_SEND_ATTEMPTS:
                         i._cr_einvoice_fail(_('Hacienda keeps answering "%(state)s" for the document after '
                                               '%(count)s checks.', state=estado_m_h, count=i.error_count))
+                    elif i.state_tributacion in EINVOICE_IN_PROCESS_STATES:
+                        # Hacienda has it: it stays so until the errors keep coming
+                        i.error_count += 1
                     elif i.error_count < 4:
                         i.error_count += 1
                         i.state_tributacion = 'procesando'
@@ -1127,8 +1138,8 @@ class AccountInvoiceElectronic(models.Model):
                 if i.state_tributacion in EINVOICE_IN_PROCESS_STATES and \
                         estado_m_h in (None, *EINVOICE_IN_PROCESS_STATES):
                     _logger.exception('E-INV CR - %s keeps its state: the query failed', i.number_electronic)
-                    i.error_count += 1
-                    if i.error_count >= MAX_SEND_ATTEMPTS and not i.einvoice_error_detail:
+                    i.einvoice_check_count += 1
+                    if i.einvoice_check_count >= MAX_SEND_ATTEMPTS and not i.einvoice_error_detail:
                         i._cr_einvoice_tell_still_processing(_('The query to Hacienda keeps failing: %s', error))
                     continue
                 i._cr_einvoice_fail(_('Warning!.\n Error in _check_hacienda_for_invoices: ') + str(error))
@@ -1182,7 +1193,7 @@ class AccountInvoiceElectronic(models.Model):
             if company.frm_ws_ambiente != 'disabled':
                 self.with_company(company).search([
                     ('company_id', '=', company.id), ('state', '=', 'posted'), ('einvoice_resend', '=', True),
-                ], order='id', limit=max_invoices)._cr_einvoice_resend_unconfirmed()
+                ], order='einvoice_checked_at asc nulls first, id', limit=max_invoices)._cr_einvoice_resend_unconfirmed()
             days_left = company.get_days_left()
             invoices = self.with_company(company).env['account.move'].search(
                 [('move_type', 'in', ['out_invoice', 'out_refund']),
@@ -1226,6 +1237,7 @@ class AccountInvoiceElectronic(models.Model):
             if inv.state_tributacion != 'procesando' or not inv.xml_comprobante:
                 inv.einvoice_resend = False
                 continue
+            inv.einvoice_checked_at = fields.Datetime.now()
             try:
                 token = api_facturae.get_token_hacienda(inv, inv.company_id.frm_ws_ambiente)
                 answer = api_facturae.send_xml_fe(inv, token, inv.date_issuance,
@@ -1238,9 +1250,14 @@ class AccountInvoiceElectronic(models.Model):
             if 200 <= status <= 299 or 'ya fue recibido anteriormente' in text:
                 inv.einvoice_resend = False
             elif status == 400:
-                inv.write({'einvoice_resend': False})
-                inv._cr_einvoice_fail(text or _('Hacienda refused the document (HTTP %s).', status),
-                                      state='error' if inv.tipo_documento == 'FEC' else 'ne')
+                known = api_facturae.consulta_clave(inv.number_electronic, token,
+                                                    inv.company_id.frm_ws_ambiente).get('status')
+                if known == 200:
+                    inv.einvoice_resend = False
+                elif known == 400:
+                    inv.einvoice_resend = False
+                    inv._cr_einvoice_fail(text or _('Hacienda refused the document (HTTP %s).', status),
+                                          state='error' if inv.tipo_documento == 'FEC' else 'ne')
 
     def generate_and_send_invoice(self):
         api_facturae.check_einvoice_sender(self.env)
@@ -1766,14 +1783,12 @@ class AccountInvoiceElectronic(models.Model):
                 response_text = response_json.get('text')
 
                 if 200 <= response_status <= 299:
-                    inv.write({'state_tributacion': 'procesando', 'einvoice_error_detail': False})
+                    inv.write({'state_tributacion': 'procesando', 'einvoice_error_detail': False, 'error_count': 0,
+                               'einvoice_check_count': 0})
                     inv.electronic_invoice_return_message = response_text
                 else:
                     if response_text.find('ya fue recibido anteriormente') != -1:
-                        if inv.tipo_documento == 'FEC':
-                            inv.state_tributacion = 'procesando'
-                        else:
-                            inv.state_tributacion = 'procesando'
+                        inv.write({'state_tributacion': 'procesando', 'error_count': 0, 'einvoice_check_count': 0})
                         inv.message_post(subject=_('Error'),
                                             body=_('Already received previously, it is passed to consult'))
                     elif inv.error_count >= MAX_SEND_ATTEMPTS:
@@ -1968,7 +1983,8 @@ class AccountInvoiceElectronic(models.Model):
                 answer = api_facturae.consulta_clave(inv.number_electronic, token, inv.company_id.frm_ws_ambiente)
                 if answer.get('status') == 200:
                     # Hacienda already has it: take its answer instead of sending it again.
-                    inv.write({'state_tributacion': 'procesando', 'error_count': 0, 'einvoice_error_detail': False})
+                    inv.write({'state_tributacion': 'procesando', 'error_count': 0, 'einvoice_check_count': 0,
+                               'einvoice_error_detail': False})
                     inv.message_post(body=_('Hacienda already has this document: its answer is checked '
                                             'automatically in a few minutes.'))
                     continue
@@ -1976,7 +1992,8 @@ class AccountInvoiceElectronic(models.Model):
                     raise UserError(_('Hacienda could not be queried right now. Try again in a few minutes.'))
                 # Never received: build the XML again from the current data, with the same key.
                 inv._cr_einvoice_archive_xmls(_('Sending again. The XML Hacienda did not receive:'))
-            inv.write({'state_tributacion': False, 'error_count': 0, 'einvoice_error_detail': False})
+            inv.write({'state_tributacion': False, 'error_count': 0, 'einvoice_check_count': 0,
+                               'einvoice_error_detail': False})
             inv.generate_and_send_invoice()
 
     def _cr_einvoice_issue_date(self):
@@ -2011,7 +2028,8 @@ class AccountInvoiceElectronic(models.Model):
             inv._cr_einvoice_archive_xmls(_('Replaced: Hacienda rejected the document %s. Its XMLs:', old_key))
             vals = {'tipo_documento': tipo_documento, 'number_electronic': key.get('clave'),
                     'sequence': key.get('consecutivo'), 'name': key.get('consecutivo'),
-                    'state_tributacion': False, 'error_count': 0, 'einvoice_error_detail': False,
+                    'state_tributacion': False, 'error_count': 0, 'einvoice_check_count': 0,
+                    'einvoice_error_detail': False,
                     'state_email': False, 'electronic_invoice_return_message': False}
             reference_document = self.env['reference.document'].search(
                 [('code', '=', REJECTED_DOCUMENT_REFERENCE)], limit=1)
