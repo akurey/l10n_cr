@@ -1,3 +1,5 @@
+from lxml import etree
+
 from odoo import Command
 from odoo.tests import TransactionCase, tagged
 
@@ -35,3 +37,9 @@ class TestIssuerEconomicActivity(TransactionCase):
         self.invoice.invoice_line_ids = [Command.create({'name': 'Service', 'quantity': 1, 'price_unit': 100})]
         self.invoice.action_post()
         self.assertEqual(self.invoice.economic_activity_id, self.activities[0])
+
+    def test_a_posted_document_without_activity_is_not_asked_for_one(self):
+        """The form checks its required fields before any button: a posted document can't be completed anymore."""
+        arch = self.env['account.move'].get_view(view_type='form')['arch']
+        required = etree.fromstring(arch).xpath("//field[@name='economic_activity_id'][@required]")[0].get('required')
+        self.assertTrue(required.startswith("state == 'draft' and "), required)
