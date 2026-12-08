@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.serialization import pkcs12 as crypto_pkcs12
 from cryptography.hazmat.backends import default_backend
 
 from odoo import _, tools
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from xml.sax.saxutils import escape
 from ..xades.context2 import XAdESContext2, PolicyId2, create_xades_epes_signature
 
@@ -193,6 +193,13 @@ last_tokens_expire = {}
 last_tokens_refresh = {}
 
 
+def check_einvoice_sender(env):
+    """Signing with the company's key and talking to Hacienda is for who bills (or an administrator). The scheduled
+    sending, and what the website or a point of sale send through it, run as the system."""
+    if not (env.su or env.user.has_group('account.group_account_invoice') or env.user.has_group('base.group_system')):
+        raise AccessError(_('Only users who invoice may sign electronic documents and send them to Hacienda.'))
+
+
 def get_token_hacienda(inv, tipo_ambiente):
     global last_tokens
     global last_tokens_time
@@ -204,8 +211,10 @@ def get_token_hacienda(inv, tipo_ambiente):
     # token obtained under one environment/credentials would be reused after
     # the user switches environment or fixes the username/password, sending
     # documents with a token that doesn't match where they're being sent.
-    key = (inv.company_id.id, tipo_ambiente, inv.company_id.frm_ws_identificador,
-           inv.company_id.frm_ws_password)
+    check_einvoice_sender(inv.env)
+    # sudo: the password is for administrators to read, and for whoever sends a document to log in with
+    password = inv.company_id.sudo().frm_ws_password
+    key = (inv.company_id.id, tipo_ambiente, inv.company_id.frm_ws_identificador, password)
 
     token = last_tokens.get(key, False)
     token_time = last_tokens_time.get(key, False)
@@ -220,7 +229,7 @@ def get_token_hacienda(inv, tipo_ambiente):
                 'client_secret': '',
                 'grant_type': 'password',
                 'username': inv.company_id.frm_ws_identificador,
-                'password': inv.company_id.frm_ws_password}
+                'password': password}
 
         # establecer el ambiente al cual me voy a conectar
         endpoint = fe_enums.UrlHaciendaToken[tipo_ambiente]
@@ -492,7 +501,11 @@ def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
         sb.append('<CodigoActividadEmisor>' + issuer_activity.code + '</CodigoActividadEmisor>')
     elif issuer_activity.code:
         sb.append('<CodigoActividadEmisor>' + issuer_activity.code + '</CodigoActividadEmisor>')
-    if inv.tipo_documento not in ['FEE', 'TE'] and receiver_activity.code:
+    # A ticket has no receiver, and neither do the notes that correct one: Hacienda rejects a note whose receiver
+    # is not that of the referenced document (-17). 04 is the ticket in the reference document types.
+    ticket_note = inv.tipo_documento in ('NC', 'ND') and (
+        tipo_documento_referencia == '04' or inv._name == 'account.move' and inv._cr_corrects_a_ticket())
+    if inv.tipo_documento not in ['FEE', 'TE'] and not ticket_note and receiver_activity.code:
         sb.append('<CodigoActividadReceptor>' + receiver_activity.code + '</CodigoActividadReceptor>')
     sb.append('<NumeroConsecutivo>' + inv.number_electronic[21:41] + '</NumeroConsecutivo>')
     sb.append('<FechaEmision>' + inv.date_issuance + '</FechaEmision>')
@@ -526,7 +539,7 @@ def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
     sb.append('<CorreoElectronico>' + str(issuing_company.email) + '</CorreoElectronico>')
     sb.append('</Emisor>')
 
-    if inv.tipo_documento == 'TE' or (inv.tipo_documento == 'NC' and not receiver_company.vat):
+    if inv.tipo_documento == 'TE' or ticket_note or (inv.tipo_documento == 'NC' and not receiver_company.vat):
         pass
     else:
         vat = clean_identification(receiver_company.vat, receiver_company.identification_id.code)
@@ -616,6 +629,14 @@ def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
                     sb.append("<CodigoDescuentoOTRO>" + str(v["codigoDescuentoOTRO"]) + "</CodigoDescuentoOTRO>")
                 if v.get("naturalezaDescuento"):
                     sb.append("<NaturalezaDescuento>" + str(v["naturalezaDescuento"]) + "</NaturalezaDescuento>")
+                sb.append("</Descuento>")
+            for extra in v.get("descuentosAdicionales", []):
+                sb.append("<Descuento>")
+                sb.append("<MontoDescuento>" + str(extra["montoDescuento"]) + "</MontoDescuento>")
+                sb.append("<CodigoDescuento>" + extra["codigoDescuento"] + "</CodigoDescuento>")
+                if extra.get("codigoDescuentoOTRO"):
+                    sb.append("<CodigoDescuentoOTRO>" + str(extra["codigoDescuentoOTRO"]) + "</CodigoDescuentoOTRO>")
+                sb.append("<NaturalezaDescuento>" + extra["naturalezaDescuento"] + "</NaturalezaDescuento>")
                 sb.append("</Descuento>")
 
             sb.append('<SubTotal>' + str(v['subtotal']) + '</SubTotal>')
@@ -1213,6 +1234,11 @@ class StringBuilder:
         return self._file_str.getvalue()
 
 
+# The query itself was not answered (session expired, not allowed, slow, too many requests): none of these
+# says whether Hacienda has the document.
+QUERY_NOT_ANSWERED = (401, 403, 408, 429)
+
+
 def consulta_clave(clave, token, tipo_ambiente):
     endpoint = fe_enums.UrlHaciendaRecepcion[tipo_ambiente] + clave
 
@@ -1234,7 +1260,7 @@ def consulta_clave(clave, token, tipo_ambiente):
         response_json = {'status': 200,
                          'ind-estado': response.json().get('ind-estado'),
                          'respuesta-xml': response.json().get('respuesta-xml')}
-    elif 400 <= response.status_code <= 499:
+    elif 400 <= response.status_code <= 499 and response.status_code not in QUERY_NOT_ANSWERED:
         _logger.error('FECR - 400 - consulta_clave failed.  error: %s reason: %s',
                       response.status_code, response.reason)
         response_json = {'status': 400, 'ind-estado': 'error'}
@@ -1306,6 +1332,11 @@ def consulta_documentos(self, inv, env, token_m_h, date_cr, xml_firmado):
         # No answer (Hacienda down, timeout): keep the state; clearing it made the next check mail the
         # customer again.
         _logger.warning('E-INV CR - Hacienda gave no state for %s: %s', clave, response_json.get('status'))
+        return
+
+    if response_json.get('status') == 400:
+        # Hacienda refused the query (the document is not listed): that is no news about it, whatever its state
+        _logger.warning('E-INV CR - %s keeps its state: Hacienda refused the query', clave)
         return
 
     # Siempre sin importar el estado se actualiza la fecha de acuerdo a la devuelta por Hacienda y
@@ -1448,7 +1479,6 @@ def load_xml_data(invoice, load_lines, account_id, product_id=False, analytic_ac
                                                                                            limit=1)
         activity_id = activity.id
 
-    invoice.economic_activity_id = activity
     invoice.date_issuance = invoice_xml.xpath(
         "inv:FechaEmision", namespaces=namespaces)[0].text
     invoice.invoice_date = invoice.date_issuance
@@ -1520,6 +1550,9 @@ def load_xml_data(invoice, load_lines, account_id, product_id=False, analytic_ac
             raise UserError(_('The provider in the invoice does not exists. ' +
                               'I tried to created without success. Please review it.'))
 
+    # after the supplier, which brings its own activity: the one the document states wins
+    if activity:
+        invoice.economic_activity_id = activity
     # invoice.account_id = partner.property_account_payable_id
     invoice.invoice_payment_term_id = partner.property_supplier_payment_term_id
 
@@ -1573,8 +1606,10 @@ def load_xml_data(invoice, load_lines, account_id, product_id=False, analytic_ac
             if total_amount > 0:
                 discount_node = line.xpath("inv:Descuento", namespaces=namespaces)
                 if discount_node:
-                    discount_amount_node = discount_node[0].xpath("inv:MontoDescuento", namespaces=namespaces)[0]
-                    discount_amount = float(discount_amount_node.text or "0.0")
+                    # a line may carry several discounts: their sum, with the code of the first
+                    discount_amount = sum(
+                        float(node.xpath("inv:MontoDescuento", namespaces=namespaces)[0].text or "0.0")
+                        for node in discount_node)
                     discount_percentage = discount_amount / total_amount * 100
                     if discount_node[0].xpath("inv:NaturalezaDescuento", namespaces=namespaces):
                         discount_note = discount_node[0].xpath("inv:NaturalezaDescuento", namespaces=namespaces)[0].text
@@ -1722,6 +1757,8 @@ def load_p12(p12file, password):
         private_key, certificate, _chain = crypto_pkcs12.load_key_and_certificates(
             base64.b64decode(p12file), _password
         )
+        if private_key is None or certificate is None:
+            raise ValueError('the file has no key or no certificate')
     except ValueError:
         raise UserError(_(
             'No se pudo abrir la llave criptográfica de la compañía: el PIN no corresponde al '

@@ -4095,3 +4095,117 @@ msgstr "Correo:"
 #: model_terms:ir.ui.view,arch_db:web.external_layout_striped
 msgid "Page:\n                        <span class=\"page\"/>\n                        of\n                        <span class=\"topage\"/>"
 msgstr "Página\n                        <span class=\"page\"/>\n                        de\n                        <span class=\"topage\"/>"
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "The line \"%s\" pays with a gift card or eWallet: it is not a discount, and sending it in the electronic document is not supported."
+msgstr "La línea \"%s\" paga con una tarjeta de regalo o monedero: no es un descuento y todavía no se puede enviar en el comprobante electrónico."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "The line \"%s\" deducts a down payment: it is not a discount, and sending it in the electronic document is not supported."
+msgstr "La línea \"%s\" resta un anticipo: no es un descuento y todavía no se puede enviar en el comprobante electrónico."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "The line \"%s\" has a negative quantity: a return needs its own credit note."
+msgstr "La línea \"%s\" tiene cantidad negativa: una devolución necesita su propia nota de crédito."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "The discount \"%(name)s\" cannot be sent: %(amount)s without taxes, but the lines with the same taxes only add up to %(available)s."
+msgstr "El descuento \"%(name)s\" no se puede enviar: son %(amount)s sin impuestos, pero las líneas con los mismos impuestos solo suman %(available)s."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "No line of the document has an amount: Hacienda takes no document without detail, so it is not sent."
+msgstr "Ninguna línea del comprobante tiene monto: Hacienda no recibe un comprobante sin detalle, así que no se envía."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/api_facturae.py:0
+#, python-format
+msgid "Only users who invoice may sign electronic documents and send them to Hacienda."
+msgstr "Solo quien factura puede firmar comprobantes electrónicos y enviarlos a Hacienda."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/res_company.py:0
+#, python-format
+msgid "Only an administrator may test the connection with Hacienda."
+msgstr "Solo un administrador puede probar la conexión con Hacienda."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+#, python-format
+msgid "Fix the cause: the document stays in the queue and is sent automatically."
+msgstr "Corrija la causa: el documento sigue en la cola y se envía solo."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+#, python-format
+msgid "%s is at Hacienda (accepted or being processed): it cannot be cancelled or set back to draft. To correct it, issue a debit note."
+msgstr "%s está en Hacienda (aceptado o en proceso): no se puede cancelar ni pasar a borrador. Para corregirlo, emita una nota de débito."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+#, python-format
+msgid "%s is at Hacienda (accepted or being processed): it cannot be cancelled or set back to draft. To correct it, issue a credit note."
+msgstr "%s está en Hacienda (aceptado o en proceso): no se puede cancelar ni pasar a borrador. Para corregirlo, emita una nota de crédito."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+#, python-format
+msgid "Nothing to fix here: it keeps being checked. If it does not change, ask Hacienda."
+msgstr "No hay nada que corregir aquí: se sigue consultando. Si no cambia, consulte a Hacienda."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+#, python-format
+msgid "%s is at Hacienda (accepted or being processed): it cannot be cancelled or set back to draft."
+msgstr "%s está en Hacienda (aceptado o en proceso): no se puede cancelar ni pasar a borrador."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+#, python-format
+msgid "Hacienda is still processing the electronic document %s"
+msgstr "Hacienda sigue procesando el comprobante electrónico %s"
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "The query to Hacienda keeps failing: %s"
+msgstr "La consulta a Hacienda sigue fallando: %s"
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "Hacienda answers without a state after %s checks."
+msgstr "Hacienda responde sin un estado después de %s consultas."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid "The line \"%s\" has the discount code 99: write what the discount is."
+msgstr "La línea \"%s\" tiene el código de descuento 99: escriba de qué es el descuento."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/account_move.py:0
+msgid ""
+"The line \"%s\" brings one discount code too many: a line of the electronic "
+"document takes 5 discounts at most."
+msgstr ""
+"La línea \"%s\" trae un código de descuento de más: una línea del comprobante "
+"electrónico admite como máximo 5 descuentos."

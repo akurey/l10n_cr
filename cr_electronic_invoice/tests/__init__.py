@@ -13,6 +13,7 @@ from . import test_rep
 from . import test_discount_code
 from . import test_code_type_access
 from . import test_registro_fiscal_8707
+from . import test_cancel_sent
 from . import test_check_hacienda
 from . import test_exoneration
 from . import test_tax_noupdate
@@ -24,3 +25,6 @@ from . import test_reversal_reference
 from . import test_ui_texts
 from . import test_tipo_cambio
 from . import test_report_layout
+from . import test_negative_lines
+from . import test_ticket_note
+from . import test_economic_activity

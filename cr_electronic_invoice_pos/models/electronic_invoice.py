@@ -310,6 +310,8 @@ class PosOrder(models.Model):
                     _logger.error(
                         'E-INV CR - Error: %s Documento:%s no encontrado en Hacienda',
                         estado_m_h, doc.number_electronic)
+                elif status in api_facturae.QUERY_NOT_ANSWERED:
+                    continue  # nothing about this order: the others are still checked
                 else:
                     _logger.error(
                         'E-INV CR - Error inesperado en Consulta Hacienda - Abortando')

@@ -36,13 +36,18 @@ class AccountPaymentRegister(models.TransientModel):
                 payment.clave = response_json.get('clave')
                 payment.sequence = response_json.get('consecutivo')
 
-            if invoice.rep_string:
-                updated_rep_string_date = re.sub(r"<FechaEmision[^>]*>(.*?)</FechaEmision>", r"<FechaEmision>" + api_facturae.get_time_hacienda() + r"</FechaEmision>", invoice.rep_string)
+            rep_string = invoice.sudo().rep_string
+            if rep_string:
+                api_facturae.check_einvoice_sender(self.env)
+                updated_rep_string_date = re.sub(
+                    r"<FechaEmision[^>]*>(.*?)</FechaEmision>",
+                    r"<FechaEmision>" + api_facturae.get_time_hacienda() + r"</FechaEmision>", rep_string)
                 updated_rep_string_clave = re.sub(r"<Clave[^>]*>(.*?)</Clave>", r"<Clave>" + payment.clave + r"</Clave>", updated_rep_string_date)
                 updated_rep_string_sequence = re.sub(r"<NumeroConsecutivo[^>]*>(.*?)</NumeroConsecutivo>", r"<NumeroConsecutivo>" + payment.sequence + r"</NumeroConsecutivo>", updated_rep_string_clave)
 
                 xml_to_sign = str(updated_rep_string_sequence)
-                xml_firmado = api_facturae.sign_xml(invoice.company_id.signature, invoice.company_id.frm_pin, xml_to_sign)
+                xml_firmado = api_facturae.sign_xml(invoice.company_id.sudo().signature,
+                                                    invoice.company_id.sudo().frm_pin, xml_to_sign)
                 payment.fname_xml_comprobante = f"REP_{response_json.get('clave')}.xml"
                 self.env['ir.attachment'].sudo().create({
                     'name': payment.fname_xml_comprobante,
@@ -59,9 +64,10 @@ class AccountPaymentRegister(models.TransientModel):
                 api_facturae.send_xml_rep(invoice, payment.clave, token_m_h, api_facturae.get_time_hacienda(), xml_firmado, invoice.company_id.frm_ws_ambiente)
                 response_json_consulta_clave = api_facturae.consulta_clave(payment.clave, token_m_h, invoice.company_id.frm_ws_ambiente)
                 estado_m_h = response_json_consulta_clave.get('ind-estado')
-                payment.state_tributacion = estado_m_h
+                # not answered yet: it was sent, so it stays in process and can be consulted again
+                payment.state_tributacion = estado_m_h or 'procesando'
 
-                if estado_m_h != 'procesando':
+                if estado_m_h and estado_m_h != 'procesando':
                     api_facturae.store_hacienda_answer(
                         payment, response_json_consulta_clave.get('respuesta-xml'), key=payment.clave)
 

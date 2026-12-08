@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import phonenumbers
 
 from odoo import models, fields, api, _
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.tools import format_date
 
 from . import api_facturae
@@ -159,28 +159,53 @@ class CompanyElectronic(models.Model):
         new_comp_id = super().create(vals)
         # new_comp = self.browse(new_comp_id)
         new_comp_id.try_create_configuration_sequences()
+        new_comp_id.sudo().filtered('signature')._cr_set_key_expiration()
         return new_comp_id
 
     def write(self, vals):
-        return super().write(vals)
+        result = super().write(vals)
+        if 'signature' in vals or 'frm_pin' in vals:
+            self._cr_set_key_expiration(keep='date_expiration_sign' in vals)
+        return result
+
+    def _cr_set_key_expiration(self, keep=False):
+        """The due date comes from the key itself, so it is kept as soon as the key or its PIN is saved (it used to be
+        read only by the connection test). A key the PIN does not open leaves no date and does not stop the save: the
+        two may be saved one at a time, and the connection test and the sending say what is wrong."""
+        for company in self.sudo().with_context(bin_size=False):
+            expiration = False
+            if company.signature and company.frm_pin:
+                try:
+                    expiration = api_facturae.p12_expiration_date(company.signature, company.frm_pin)
+                except UserError:
+                    expiration = False
+            if expiration or not keep:
+                company.date_expiration_sign = expiration
 
     def get_days_left(self):
         today = datetime.today()
         date_due = self.date_expiration_sign
+        if not date_due:
+            return -1
         range_days = date_due - today
 
         return range_days.days
 
     def get_message_to_send(self):
-        days_left = self.get_days_left()
+        # The notice goes to users, whose own company may be another one: the cron says which key it is about
+        company = self.browse(self.env.context.get('einvoice_company_id')) or self
+        days_left = company.get_days_left()
 
         message = ''
-        if days_left >= 0:
+        if not company.date_expiration_sign:
+            message = ('No se pudo leer el vencimiento de su llave criptográfica: revise la llave y el PIN de la '
+                       'compañía')
+        elif days_left >= 0:
             message = f'Su llave criptográfica está a punto de expirar, le quedan {days_left} día(s)'
         else:
             message = f'No podrá validar porque su llave criptográfica expiró hace {abs(days_left)} día(s)'
 
-        return message
+        return f'{company.name}: {message}'
 
     def _cron_send_email_notifications(self):
         today = datetime.now()
@@ -203,14 +228,18 @@ class CompanyElectronic(models.Model):
         template.write(template_values)
 
         for company in self.search([]):
-            date_due = company.date_expiration_sign
-            if not date_due or not company.range_days:
+            # without a key there is nothing to announce (a new company keeps the 1985 default as its date)
+            if not company.range_days or not company.sudo().with_context(bin_size=False).signature:
                 continue
-            range_date = date_due - timedelta(days=company.range_days)
-            if today >= range_date:
-                for user in company.send_user_ids:
-                    if user.email:
-                        template.with_context(lang=user.lang).send_mail(user.id, force_send=True, raise_exception=True)
+            date_due = company.date_expiration_sign
+            # no date: the key or its PIN could not be read, and the notice says so
+            if date_due and today < date_due - timedelta(days=company.range_days):
+                continue
+            for user in company.send_user_ids:
+                if user.email:
+                    # one address the server refuses does not leave the other companies without their notice
+                    template.with_context(lang=user.lang, einvoice_company_id=company.id).send_mail(
+                        user.id, force_send=True, raise_exception=False)
 
     def try_create_configuration_sequences(self):
         """ Try to automatically add the Comprobante Confirmation sequence to the company.
@@ -243,6 +272,8 @@ class CompanyElectronic(models.Model):
             self.write(to_write)
 
     def test_get_token(self):
+        if not self.env.user.has_group('base.group_system'):
+            raise AccessError(_('Only an administrator may test the connection with Hacienda.'))
         if self.frm_ws_ambiente == 'disabled':
             return
         self.get_expiration_date()
