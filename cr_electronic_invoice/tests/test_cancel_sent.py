@@ -145,6 +145,20 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
             self.assertEqual(move.state_tributacion, 'procesando', answer)
 
     @mute_logger(LOGGER)
+    def test_a_processing_answer_ends_the_errors_and_an_unreadable_check_waits(self):
+        move = self._sent('2')
+        move.write({'error_count': 40, 'einvoice_resend': True})
+        with patch.object(api_facturae, 'get_token_hacienda', return_value='token'):
+            with patch.object(api_facturae, 'send_xml_fe', return_value={'status': 400, 'text': "No"}), \
+                    patch.object(api_facturae, 'consulta_clave', side_effect=ValueError("not JSON")):
+                move._cr_einvoice_resend_unconfirmed()
+            self.assertEqual((move.state_tributacion, move.einvoice_resend), ('procesando', True))
+            with patch.object(api_facturae, 'consulta_clave',
+                              return_value={'status': 200, 'ind-estado': 'procesando'}):
+                self.env['account.move']._check_hacienda_for_invoices_company(move.company_id, max_invoices=1000)
+        self.assertEqual(move.error_count, 0)
+
+    @mute_logger(LOGGER)
     def test_the_queue_gives_every_document_a_turn(self):
         first, second = self._sent('8'), self._sent('9')
         with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \

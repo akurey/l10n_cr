@@ -1106,6 +1106,7 @@ class AccountInvoiceElectronic(models.Model):
                 else:
                     if estado_m_h in EINVOICE_IN_PROCESS_STATES:
                         i.einvoice_check_count += 1
+                        i.error_count = 0
                         i.state_tributacion = 'procesando'
                         if i.einvoice_check_count >= MAX_SEND_ATTEMPTS and not i.einvoice_error_detail:
                             i._cr_einvoice_tell_still_processing(_(
@@ -1250,8 +1251,12 @@ class AccountInvoiceElectronic(models.Model):
             if 200 <= status <= 299 or 'ya fue recibido anteriormente' in text:
                 inv.einvoice_resend = False
             elif status == 400:
-                known = api_facturae.consulta_clave(inv.number_electronic, token,
-                                                    inv.company_id.frm_ws_ambiente).get('status')
+                try:
+                    known = api_facturae.consulta_clave(inv.number_electronic, token,
+                                                        inv.company_id.frm_ws_ambiente).get('status')
+                except Exception:
+                    _logger.exception('E-INV CR - %s could not be checked, tried later', inv.number_electronic)
+                    continue
                 if known == 200:
                     inv.einvoice_resend = False
                 elif known == 400:
