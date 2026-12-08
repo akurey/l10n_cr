@@ -1192,9 +1192,10 @@ class AccountInvoiceElectronic(models.Model):
         _logger.debug('E-INV CR - Ejecutando _send_invoices_to_hacienda')
         for company in self.env['res.company'].search([]):
             if company.frm_ws_ambiente != 'disabled':
-                self.with_company(company).search([
+                unconfirmed = self.with_company(company).search([
                     ('company_id', '=', company.id), ('state', '=', 'posted'), ('einvoice_resend', '=', True),
-                ], order='einvoice_checked_at asc nulls first, id', limit=max_invoices)._cr_einvoice_resend_unconfirmed()
+                ], order='einvoice_checked_at asc nulls first, id', limit=max_invoices)
+                unconfirmed._cr_einvoice_resend_unconfirmed()
             days_left = company.get_days_left()
             invoices = self.with_company(company).env['account.move'].search(
                 [('move_type', 'in', ['out_invoice', 'out_refund']),
@@ -1999,7 +2000,7 @@ class AccountInvoiceElectronic(models.Model):
                 # Never received: build the XML again from the current data, with the same key.
                 inv._cr_einvoice_archive_xmls(_('Sending again. The XML Hacienda did not receive:'))
             inv.write({'state_tributacion': False, 'error_count': 0, 'einvoice_check_count': 0,
-                               'einvoice_error_detail': False})
+                       'einvoice_error_detail': False})
             inv.generate_and_send_invoice()
 
     def _cr_einvoice_issue_date(self):
