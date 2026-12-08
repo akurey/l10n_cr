@@ -32,7 +32,9 @@ class TestTicketNote(TransactionCase):
         cls.customer = cls.env['res.partner'].create({
             'name': "Cliente de prueba", 'vat': '3101000099', 'email': 'cliente@example.com', 'street': "Calle 2",
             'activity_id': activity.id, **address})
-        cls.product = cls.env['product.product'].create({'name': "Producto de prueba", 'cabys_code': '2421200000100'})
+        # without taxes: the default tax of a database belongs to the country of its chart, not to this company's
+        cls.product = cls.env['product.product'].create(
+            {'name': "Producto de prueba", 'cabys_code': '2421200000100', 'taxes_id': [Command.clear()]})
 
     def _receiver_nodes(self, document, referenced, number, **values):
         """The receiver nodes of the XML of a note that corrects a document of the referenced type."""
@@ -65,6 +67,12 @@ class TestTicketNote(TransactionCase):
     def test_the_notes_of_a_ticket_have_no_receiver(self):
         self.assertEqual(self._receiver_nodes('NC', '04', 1), [])
         self.assertEqual(self._receiver_nodes('ND', '04', 2), [])
+
+    def test_a_note_that_points_at_a_ticket_has_no_receiver(self):
+        ticket = self.env['account.move'].create({
+            'move_type': 'out_invoice', 'partner_id': self.customer.id, 'tipo_documento': 'TE',
+            'invoice_date': '2026-11-28', 'number_electronic': '5' * 50, 'sequence': '00200001040000000001'})
+        self.assertEqual(self._receiver_nodes('NC', '99', 4, invoice_id=ticket.id), [])
 
     def test_the_notes_of_an_invoice_keep_it(self):
         self.assertEqual(self._receiver_nodes('NC', '01', 3), ['CodigoActividadReceptor', 'Receptor'])
