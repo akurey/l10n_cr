@@ -94,13 +94,11 @@ class TestExchangeRateOnTotalReversal(TransactionCase):
     # ------------------------------------------------------------------ gaps found during QA
 
     def test_a_note_made_outside_the_wizard_also_needs_the_rate_copied(self):
-        """_cr_copy_exchange_rate_on_total_reversal's own docstring cites _cr_refer_to_reversed_entry as the
-        method that decides "01 Anula" vs "02 Corrige" -- exactly the backend/import flow that method's own
-        docstring describes: a note created with only reversed_entry_id, where reference_code_id is filled
-        in afterwards (by _cr_refer_to_reversed_entry, at action_post time, not at create() time). Because
-        the create()-time hook only acts when reference_code_id is ALREADY '01' inside the very same create()
-        vals, this realistic path never gets its rate copied and will still hit Hacienda's -511.
-        FAILS against the current implementation: this is the gap to report, not a regression to fix here."""
+        """A note created with only reversed_entry_id (backend, an import, another module), where
+        reference_code_id is filled in afterwards by _cr_refer_to_reversed_entry at action_post time, not
+        at create() time, must still end up with the invoice's rate once _cr_refer_to_reversed_entry runs
+        and determines it is a whole annulment -- calling it directly here isolates that from action_post's
+        other side effects."""
         invoice = self._invoice(rate=1.0 / 530)
         note = self.env['account.move'].create({
             'move_type': 'out_refund', 'partner_id': self.customer.id, 'currency_id': invoice.currency_id.id,
@@ -131,6 +129,37 @@ class TestExchangeRateOnTotalReversal(TransactionCase):
         self.env['account.move']._cr_copy_exchange_rate_on_total_reversal([vals])
         self.assertNotIn(
             'invoice_currency_rate', vals, "a dangling reversed_entry_id must never be read as a rate source")
+
+    # ------------------------------------------------------------------ the real wizard, not a simulation
+
+    def test_wizard_with_no_reference_code_still_copies_the_rate(self):
+        """The regression the bot found in review: "Código Referencia" is NOT required on the wizard for
+        out_invoice (only for out_refund/in_refund, see account_move_reversal_views.xml), so a user can
+        reverse an invoice leaving it empty. Going through the actual wizard end to end (not account.move
+        .create() standing in for it) is what catches this: _reverse_moves()'s own copy() sends the lines
+        in `line_ids`, not `invoice_line_ids`, so AccountMoveReversal._prepare_default_reversal must set
+        invoice_currency_rate itself rather than leaving it to the model-side heuristic."""
+        # invoice_date must be set at CREATION, not with a later write(): invoice_currency_rate
+        # depends on invoice_date (account/models/account_move.py's _compute_invoice_currency_rate), so
+        # writing it afterwards would recompute away the explicit 530 rate below, silently replacing it
+        # with whatever the generic currency table resolves to -- which would make this test pass even
+        # without the fix, since both documents would then independently land on that SAME table rate.
+        invoice = self._invoice(rate=1.0 / 530)
+        self.env.company.frm_ws_ambiente = 'disabled'  # posts without calling Hacienda
+        invoice.action_post()
+        wizard = self.env['account.move.reversal'].with_context(
+            active_model='account.move', active_ids=invoice.ids).create({
+                'journal_id': invoice.journal_id.id,
+                # reference_code_id deliberately left empty, like the bug report.
+            })
+        wizard.reverse_moves()
+        note = wizard.new_move_ids
+        self.assertTrue(note)
+        self.assertEqual(note.move_type, 'out_refund')
+        self.assertFalse(note.reference_code_id, "the scenario under test: the wizard's own field is empty")
+        self.assertEqual(
+            note.invoice_currency_rate, invoice.invoice_currency_rate,
+            "a note reversing the whole invoice must keep its rate even with no reference code chosen")
 
     def test_a_dangling_reversed_entry_id_is_rejected_by_the_database_not_by_our_hook(self):
         """A genuinely dangling reversed_entry_id was always going to be rejected by Postgres' own foreign

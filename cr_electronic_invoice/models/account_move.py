@@ -2549,20 +2549,31 @@ class AccountInvoiceElectronic(models.Model):
         on Odoo 19 when the note has tax lines (see T004279; not fixed here, that is core's bug), so the
         copy must happen here and nowhere later.
 
-        A note made through the reversal wizard already carries reference_code_id in these same vals
-        (account.move._reverse_moves + AccountMoveReversal._prepare_default_reversal), so whether it is a
-        whole annulment is already known. A note made outside the wizard (backend, an import, another
-        module) only carries reversed_entry_id: _cr_refer_to_reversed_entry decides "01" vs "02 Corrige
-        monto" later, at action_post, by comparing amount_total with the reversed entry once the note
-        already exists -- too late to copy the rate safely (and self.new(vals) does not help here: unlike
-        a real record, it never runs the dynamic-lines sync that builds line_ids, so its amount_total reads
-        back as 0 regardless of invoice_line_ids). _cr_is_whole_reversal_vals previews the SAME comparison
-        straight from these creation values with account.tax.compute_all -- the same legacy, still-accurate
-        tax API _cr_einvoice_negative_lines already relies on elsewhere in this file to total what is
-        actually reported to Hacienda -- instead of a real amount_total. It only answers when the vals are
-        a plain, ordinary line (no out-of-the-ordinary many2one/many2many command on tax_ids): anything it
-        does not recognize is answered as "not a whole reversal", the same, conservative outcome as before
-        this fix, rather than risk forcing the wrong rate from a guess.
+        A note made through the reversal wizard with "Código Referencia" already chosen carries
+        reference_code_id in these same vals (account.move._reverse_moves + AccountMoveReversal.
+        _prepare_default_reversal), so whether it is a whole annulment is already known. "Código
+        Referencia" is only required by the view for out_refund/in_refund, though (see
+        account_move_reversal_views.xml): a user reversing an out_invoice can leave it empty, and
+        AccountMoveReversal._prepare_default_reversal sets invoice_currency_rate itself in that case,
+        straight in these same vals -- not here, and unconditionally (no heuristic needed: that wizard
+        never lets the user shrink the amount before the note is created, so every note it builds for
+        an out_invoice is, at creation time, a full copy of the invoice). See that method's own
+        docstring for why: core's reverse_moves() -> copy() sends the lines in `line_ids`, not
+        `invoice_line_ids`, so _cr_is_whole_reversal_vals below -- which only reads invoice_line_ids --
+        cannot preview that path either.
+
+        A note made outside the wizard (backend, an import, another module) only carries
+        reversed_entry_id: _cr_refer_to_reversed_entry decides "01" vs "02 Corrige monto" later, at
+        action_post, by comparing amount_total with the reversed entry once the note already exists --
+        too late to copy the rate safely (and self.new(vals) does not help here: unlike a real record,
+        it never runs the dynamic-lines sync that builds line_ids, so its amount_total reads back as 0
+        regardless of invoice_line_ids). _cr_is_whole_reversal_vals previews the SAME comparison straight
+        from these creation values with account.tax.compute_all -- the same legacy, still-accurate tax
+        API _cr_einvoice_negative_lines already relies on elsewhere in this file to total what is
+        actually reported to Hacienda -- instead of a real amount_total. It only answers when the vals
+        are a plain, ordinary line (no out-of-the-ordinary many2one/many2many command on tax_ids):
+        anything it does not recognize is answered as "not a whole reversal", the same, conservative
+        outcome as before this fix, rather than risk forcing the wrong rate from a guess.
 
         A partial reversal ("02 Corrige monto") is left untouched either way: only a whole annulment is
         covered. reversed_entry_id may be a dangling id (a stale value, a bad import): browse() alone would
