@@ -107,10 +107,9 @@ class PosOrder(models.Model):
 
     def _order_fields(self, ui_order):
         vals = super()._order_fields(ui_order)
-        # only what the screen sends: an empty value would erase the default type of the order
-        for key in ('tipo_documento', 'sequence', 'number_electronic'):
-            if ui_order.get(key):
-                vals[key] = ui_order[key]
+        vals['tipo_documento'] = ui_order.get('tipo_documento')
+        vals['sequence'] = ui_order.get('sequence')
+        vals['number_electronic'] = ui_order.get('number_electronic')
         return vals
 
     number_electronic = fields.Char(
@@ -179,6 +178,7 @@ class PosOrder(models.Model):
         return super().create(vals_list)
 
     def action_pos_order_paid(self):
+        without_key = self.env['pos.order']
         for order in self:
             config = order.session_id.config_id
             if order.pos_order_id:
@@ -193,17 +193,21 @@ class PosOrder(models.Model):
                     order.number_electronic = config.NC_sequence_id.next_by_id()
                 order.sequence = order.number_electronic[21:41]
             elif not order.number_electronic:
-                # a sale made on the standard till: nothing in its screen gives the key, it is given here. The
-                # sequences of a new till are created now (with a clear error when the company has no identification)
-                # instead of leaving a paid order with no key that never reaches Hacienda.
-                config.sudo().create_sequences()
-                # an invoice for a customer with identification, a ticket for the rest
-                order.tipo_documento = 'FE' if order.partner_id.vat else 'TE'
-                sequence = config.FE_sequence_id if order.tipo_documento == 'FE' else config.TE_sequence_id
-                order.number_electronic = sequence.next_by_id()
-                order.sequence = order.number_electronic[21:41]
-
-        return super().action_pos_order_paid()
+                without_key |= order
+        result = super().action_pos_order_paid()
+        # A sale made on the standard till: nothing in its screen gives the key, it is given here, once the order is
+        # paid (a consecutive taken before the payment is validated would leave a gap when that fails). The
+        # sequences of a new till are created now (with a clear error when the company has no identification)
+        # instead of leaving a paid order with no key that never reaches Hacienda.
+        for order in without_key.filtered(lambda o: o.state in ('paid', 'done', 'invoiced')):
+            config = order.session_id.config_id
+            config.sudo().create_sequences()
+            # an invoice for a customer with identification, a ticket for the rest
+            order.tipo_documento = 'FE' if order.partner_id.vat else 'TE'
+            sequence = config.FE_sequence_id if order.tipo_documento == 'FE' else config.TE_sequence_id
+            order.number_electronic = sequence.next_by_id()
+            order.sequence = order.number_electronic[21:41]
+        return result
 
     def _prepare_invoice_vals(self):
         return self._cr_refund_reference(super()._prepare_invoice_vals())

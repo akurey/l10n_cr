@@ -27,9 +27,14 @@ class TestStandardIvaCodes(TransactionCase):
         self.assertFalse(other.tax_code)
         self.assertEqual(other.iva_tax_code, 'N/A')
         self.assertFalse(self._tax(13, type_tax_use='none').tax_code)
+        purchase = self._tax(13, type_tax_use='purchase')
+        self.assertFalse(purchase.tax_code, 'a purchase tax is not touched (the supplier import searches by code)')
+        self.assertEqual(purchase.iva_tax_code, 'N/A')
 
     def test_the_taxes_of_a_database_without_codes_are_filled(self):
         tax = self._tax(13)
         tax.write({'tax_code': False, 'iva_tax_code': 'N/A'})
-        self.env['account.tax'].search([('id', '=', tax.id)])._cr_fill_iva_codes()
+        purchase = self._tax(13, type_tax_use='purchase')
+        self.env['account.tax'].search([('id', 'in', (tax | purchase).ids)])._cr_fill_iva_codes()
         self.assertEqual((tax.tax_code, tax.iva_tax_code), ('01', '08'))
+        self.assertFalse(purchase.tax_code)

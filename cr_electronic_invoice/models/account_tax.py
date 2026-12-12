@@ -24,11 +24,13 @@ class IvaCodeType(models.Model):
         return super().create(vals_list)._cr_fill_iva_codes()
 
     def _cr_fill_iva_codes(self):
-        """Gives the codes of the rate to the Costa Rica VAT (percentage, sale or purchase) that has none, as the
-        taxes of the standard chart of accounts: they are left as they are when they already have one."""
+        """Gives the codes of the rate to the Costa Rica sales VAT (percentage) that has none, as the taxes of the
+        standard chart of accounts: they are left as they are when they already have one. Only sales: the XML of a
+        sale needs the codes, and a purchase tax with them would be found by the import of a supplier's invoice
+        (api_facturae looks the tax up by code) before the tax of this module."""
         for tax in self:
             if (tax.tax_code or tax.has_exoneration or tax.country_id.code != 'CR' or tax.amount_type != 'percent'
-                    or tax.type_tax_use not in ('sale', 'purchase')):
+                    or tax.type_tax_use != 'sale'):
                 continue
             code = self.IVA_RATE_CODES.get(float(tax.amount))
             if code:

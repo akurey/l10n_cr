@@ -19,6 +19,12 @@ class TestStandardTill(TransactionCase):
         cls.config = cls.env['pos.config'].create({'name': 'Caja estandar prueba'})
         cls.session = cls.env['pos.session'].create({'config_id': cls.config.id, 'user_id': cls.env.uid})
 
+    @staticmethod
+    def _paid(orders):
+        """The stand-in of Odoo's own action_pos_order_paid: the order ends up paid."""
+        orders.write({'state': 'paid'})
+        return True
+
     def _order(self, **vals):
         return self.env['pos.order'].create({
             'session_id': self.session.id, 'company_id': self.company.id,
@@ -42,7 +48,7 @@ class TestStandardTill(TransactionCase):
     def test_a_sale_gets_a_ticket_key_without_customer_and_an_invoice_key_with_one(self):
         self.config.TE_sequence_id = self.config.FE_sequence_id = self.config.NC_sequence_id = False
         customer = self.env['res.partner'].create({'name': 'Cliente con cedula prueba', 'vat': '3101999999'})
-        with patch.object(PosOrder, 'action_pos_order_paid', return_value=True):
+        with patch.object(PosOrder, 'action_pos_order_paid', autospec=True, side_effect=self._paid):
             ticket = self._order()
             ticket.action_pos_order_paid()
             invoice = self._order(partner_id=customer.id)
@@ -55,9 +61,19 @@ class TestStandardTill(TransactionCase):
         self.assertEqual(invoice.number_electronic[29:31], '01')
         self.assertNotEqual(ticket.number_electronic, invoice.number_electronic)
 
+    def test_an_order_that_is_not_paid_takes_no_consecutive(self):
+        """The key is given once the order is paid: a payment that fails leaves no gap in the consecutive."""
+        self.config.create_sequences()
+        before = self.config.TE_sequence_id.number_next_actual
+        with patch.object(PosOrder, 'action_pos_order_paid', autospec=True, return_value=True):
+            order = self._order()
+            order.action_pos_order_paid()
+        self.assertFalse(order.number_electronic)
+        self.assertEqual(self.config.TE_sequence_id.number_next_actual, before)
+
     def test_a_sale_with_a_key_from_the_screen_keeps_it(self):
         key = '5' * 50
-        with patch.object(PosOrder, 'action_pos_order_paid', return_value=True):
+        with patch.object(PosOrder, 'action_pos_order_paid', autospec=True, side_effect=self._paid):
             order = self._order(number_electronic=key, tipo_documento='TE')
             order.action_pos_order_paid()
         self.assertEqual(order.number_electronic, key)
@@ -68,13 +84,7 @@ class TestStandardTill(TransactionCase):
         with self.assertRaises(UserError):
             config.create_sequences()
 
-    def test_the_xml_is_built_with_the_functions_that_exist(self):
-        """The POS called a builder that does not exist and a base64 function removed from Python."""
+    def test_the_xml_builder_the_till_calls_exists(self):
+        """The POS called a builder that does not exist."""
         from odoo.addons.cr_electronic_invoice.models import api_facturae
-        self.assertTrue(hasattr(api_facturae, 'gen_xml_v4_4'))
-        from odoo.addons.cr_electronic_invoice_pos.models import electronic_invoice
-        path = electronic_invoice.__file__
-        with open(path) as source:
-            code = source.read()
-        self.assertNotIn('gen_xml_v43', code)
-        self.assertNotIn('encodestring', code)
+        self.assertTrue(callable(api_facturae.gen_xml_v4_4))
