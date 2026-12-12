@@ -36,51 +36,34 @@ class PosConfig(models.Model):
         string="Electronic Credit Note Sequence")
     TE_sequence_id = fields.Many2one("ir.sequence", string="Electronic Ticket Sequence")
 
+    # field of the config, code of the document (receipt type of the Hacienda schema), name of the sequence
+    SEQUENCE_KINDS = (
+        ('FE_sequence_id', 'FE', '01', 'Secuencia de Factura Electrónica POS: '),
+        ('NC_sequence_id', 'NC', '03', 'Secuencia de Nota Crédito Electrónica POS: '),
+        ('TE_sequence_id', 'TE', '04', 'Secuencia de Tiquete Electrónico POS: '),
+    )
+
     def create_sequences(self):
-        if self.journal_id:
-            inv_cedula = self.journal_id.company_id.vat
-            if inv_cedula:
-                inv_cedula = str(inv_cedula).zfill(12)
-                sucursal = str(self.sucursal).zfill(3)
-                terminal = str(self.terminal).zfill(5)
-
-                tipo_doc = '01'
-
-                fe_sequence_id = self.env['ir.sequence'].sudo().create({
-                    'name': 'Secuencia de Factura Electrónica POS: ' + self.name,
-                    'code': 'sequence.pos.FE.' + str(self.id),
-                    'prefix': '506%(day)s%(month)s%(y)s' + inv_cedula + sucursal + terminal + tipo_doc,
-                    'suffix': "1%(h12)s%(day)s%(month)s%(y)s",
-                    'padding': 10,
-                })
-
-                self.FE_sequence_id = fe_sequence_id.id
-
-                tipo_doc = '03'
-
-                nc_sequence_id = self.env['ir.sequence'].sudo().create({
-                    'name': 'Secuencia de Nota Crédito Electrónica POS: ' + self.name,
-                    'code': 'sequence.pos.NC.' + str(self.id),
-                    'prefix': '506%(day)s%(month)s%(y)s' + inv_cedula + sucursal + terminal + tipo_doc,
-                    'suffix': "1%(h12)s%(day)s%(month)s%(y)s",
-                    'padding': 10,
-                })
-
-                self.NC_sequence_id = nc_sequence_id.id
-
-                tipo_doc = '04'
-
-                te_sequence_id = self.env['ir.sequence'].sudo().create({
-                    'name': 'Secuencia de Tiquete Electrónico POS: ' + self.name,
-                    'code': 'sequence.pos.TE.' + str(self.id),
-                    'prefix': '506%(day)s%(month)s%(y)s' + inv_cedula + sucursal + terminal + tipo_doc,
-                    'suffix': "1%(h12)s%(day)s%(month)s%(y)s",
-                    'padding': 10,
-                })
-
-                self.TE_sequence_id = te_sequence_id.id
-            else:
+        """Creates the electronic sequences of the till that it does not have yet."""
+        for config in self:
+            if not config.journal_id:
+                continue
+            inv_cedula = config.journal_id.company_id.vat
+            if not inv_cedula:
                 raise UserError('You must configure the identification on the company')
+            inv_cedula = str(inv_cedula).zfill(12)
+            sucursal = str(config.sucursal).zfill(3)
+            terminal = str(config.terminal).zfill(5)
+            for field_name, kind, tipo_doc, name in self.SEQUENCE_KINDS:
+                if config[field_name]:
+                    continue
+                config[field_name] = self.env['ir.sequence'].sudo().create({
+                    'name': name + config.name,
+                    'code': 'sequence.pos.%s.%s' % (kind, config.id),
+                    'prefix': '506%(day)s%(month)s%(y)s' + inv_cedula + sucursal + terminal + tipo_doc,
+                    'suffix': "1%(h12)s%(day)s%(month)s%(y)s",
+                    'padding': 10,
+                }).id
 
 
 class PosOrder(models.Model):
@@ -124,9 +107,10 @@ class PosOrder(models.Model):
 
     def _order_fields(self, ui_order):
         vals = super()._order_fields(ui_order)
-        vals['tipo_documento'] = ui_order.get('tipo_documento')
-        vals['sequence'] = ui_order.get('sequence')
-        vals['number_electronic'] = ui_order.get('number_electronic')
+        # only what the screen sends: an empty value would erase the default type of the order
+        for key in ('tipo_documento', 'sequence', 'number_electronic'):
+            if ui_order.get(key):
+                vals[key] = ui_order[key]
         return vals
 
     number_electronic = fields.Char(
@@ -181,32 +165,43 @@ class PosOrder(models.Model):
         "La clave de comprobante debe ser única",
     )
 
-    @api.model
-    def create(self, vals):
-        _logger.info(vals)
-        number_electronic = vals.get('number_electronic', False)
-        if vals.get('pos_order_id', False):
-            vals['number_electronic'] = '/'
-        elif number_electronic:
-            self.sequence_number_sync(vals)
-            if self.env['pos.order'].search([('number_electronic', 'like', number_electronic[21:41])]):
-                vals['number_electronic'] = self.env['ir.sequence'].next_by_code(
-                    'pos.order.recovery')
-        order = super().create(vals)
-        return order
+    @api.model_create_multi
+    def create(self, vals_list):
+        for vals in vals_list:
+            number_electronic = vals.get('number_electronic', False)
+            if vals.get('pos_order_id', False):
+                vals['number_electronic'] = '/'
+            elif number_electronic:
+                self.sequence_number_sync(vals)
+                if self.env['pos.order'].search([('number_electronic', 'like', number_electronic[21:41])]):
+                    vals['number_electronic'] = self.env['ir.sequence'].next_by_code(
+                        'pos.order.recovery')
+        return super().create(vals_list)
 
     def action_pos_order_paid(self):
         for order in self:
-            if not order.pos_order_id:
-                continue
-            if order.tipo_documento == 'FE':
-                order.number_electronic = order.session_id.config_id.FE_sequence_id.next_by_id()
-            elif order.tipo_documento == 'TE':
-                order.number_electronic = order.session_id.config_id.TE_sequence_id.next_by_id()
-            else:
-                order.tipo_documento = 'NC'
-                order.number_electronic = order.session_id.config_id.NC_sequence_id.next_by_id()
-            order.sequence = order.number_electronic[21:41]
+            config = order.session_id.config_id
+            if order.pos_order_id:
+                # credit note of another order
+                config.sudo().create_sequences()
+                if order.tipo_documento == 'FE':
+                    order.number_electronic = config.FE_sequence_id.next_by_id()
+                elif order.tipo_documento == 'TE':
+                    order.number_electronic = config.TE_sequence_id.next_by_id()
+                else:
+                    order.tipo_documento = 'NC'
+                    order.number_electronic = config.NC_sequence_id.next_by_id()
+                order.sequence = order.number_electronic[21:41]
+            elif not order.number_electronic:
+                # a sale made on the standard till: nothing in its screen gives the key, it is given here. The
+                # sequences of a new till are created now (with a clear error when the company has no identification)
+                # instead of leaving a paid order with no key that never reaches Hacienda.
+                config.sudo().create_sequences()
+                # an invoice for a customer with identification, a ticket for the rest
+                order.tipo_documento = 'FE' if order.partner_id.vat else 'TE'
+                sequence = config.FE_sequence_id if order.tipo_documento == 'FE' else config.TE_sequence_id
+                order.number_electronic = sequence.next_by_id()
+                order.sequence = order.number_electronic[21:41]
 
         return super().action_pos_order_paid()
 
@@ -630,7 +625,7 @@ class PosOrder(models.Model):
                 doc.date_issuance = date_cr
                 invoice_comments = ''
                 doc.economic_activity_id = doc.company_id.activity_id
-                xml_string_builder = api_facturae.gen_xml_v43(
+                xml_string_builder = api_facturae.gen_xml_v4_4(
                     doc, sale_conditions, round(total_servicio_gravado, 5),
                     round(total_servicio_exento, 5), total_servicio_exonerado,
                     round(total_mercaderia_gravado, 5), round(total_mercaderia_exento, 5),
@@ -643,7 +638,7 @@ class PosOrder(models.Model):
                 xml_firmado = api_facturae.sign_xml(
                     doc.company_id.signature, doc.company_id.frm_pin, xml_to_sign)
                 doc.fname_xml_comprobante = doc.tipo_documento + '_' + doc_name + '.xml'
-                doc.xml_comprobante = base64.encodestring(xml_firmado)
+                doc.xml_comprobante = base64.b64encode(xml_firmado)
                 _logger.info('E-INV CR - SIGNED XML:%s', doc.fname_xml_comprobante)
 
             else:

@@ -15,6 +15,27 @@ class IvaCodeType(models.Model):
     tax_root = fields.Many2one("account.tax", string="Parent Tax")
     non_tax_deductible = fields.Boolean(string='Indicates if this tax is no deductible for Rent and VAT',)
 
+    # Rate of the VAT -> code of the rate (CodigoTarifaIVA) of the Hacienda schema, the same ones of the taxes this
+    # module ships; the IVA of the standard chart of accounts has none and the XML came out invalid without it
+    IVA_RATE_CODES = {1.0: '02', 2.0: '03', 4.0: '04', 13.0: '08'}
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        return super().create(vals_list)._cr_fill_iva_codes()
+
+    def _cr_fill_iva_codes(self):
+        """Gives the codes of the rate to the Costa Rica VAT (percentage, sale or purchase) that has none, as the
+        taxes of the standard chart of accounts: they are left as they are when they already have one."""
+        for tax in self:
+            if (tax.tax_code or tax.has_exoneration or tax.country_id.code != 'CR' or tax.amount_type != 'percent'
+                    or tax.type_tax_use not in ('sale', 'purchase')):
+                continue
+            code = self.IVA_RATE_CODES.get(float(tax.amount))
+            if code:
+                tax.write({'tax_code': '01', 'iva_tax_code': code,
+                           'iva_tax_desc': tax.iva_tax_desc if tax.iva_tax_desc != 'N/A' else tax.name})
+        return self
+
     @api.onchange('percentage_exoneration')
     def _onchange_percentage_exoneration(self):
         self.tax_compute_exoneration()
