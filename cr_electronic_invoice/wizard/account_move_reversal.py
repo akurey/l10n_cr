@@ -54,4 +54,22 @@ class AccountMoveReversal(models.TransientModel):
                      'payment_methods_id': move.payment_methods_id.id,
                      'state_tributacion': False}
 
+        if move.move_type == 'out_invoice' and not self.reference_code_id and move.invoice_currency_rate:
+            # "Código Referencia" is only required by the view for out_refund/in_refund (see
+            # account_move_reversal_views.xml): a user reversing an invoice can leave it empty, and
+            # AccountInvoiceElectronic._cr_refer_to_reversed_entry will later fill it in at action_post,
+            # comparing totals to decide "01 Anula Documento de Referencia" (whole) vs "02 Corrige
+            # monto" (partial). That is too late to copy the exchange rate safely (see
+            # _cr_copy_exchange_rate_on_total_reversal's docstring), and the model-side hook that runs
+            # at create() cannot preview it either in this case: core's reverse_moves() -> copy() sends
+            # the lines in `line_ids`, not `invoice_line_ids`, so the hook's whole-reversal preview
+            # never sees them and conservatively leaves the rate untouched.
+            #
+            # No heuristic is needed here, though: this wizard never lets the user reduce the amount
+            # before the note is created (there is no partial-refund option on this form -- that is
+            # only ever done by editing the draft note's lines afterwards), so every note it builds for
+            # an out_invoice is, at creation time, a full copy of that invoice's amount. The rate can be
+            # set unconditionally.
+            fe_values['invoice_currency_rate'] = move.invoice_currency_rate
+
         return {**default_values, **fe_values}

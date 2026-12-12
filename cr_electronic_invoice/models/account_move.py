@@ -2530,10 +2530,132 @@ class AccountInvoiceElectronic(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        self._cr_copy_exchange_rate_on_total_reversal(vals_list)
         moves = super().create(vals_list)
         # the receipt text is signed with the company's key: a user's default value must not fill it
         moves.sudo().filtered('rep_string').rep_string = False
         return moves
+
+    def _cr_copy_exchange_rate_on_total_reversal(self, vals_list):
+        """A credit note that totally annuls its reversed document ("01 Anula Documento de Referencia",
+        ReferenceCode_1 -- see _cr_refer_to_reversed_entry) must report Hacienda the same exchange rate
+        the original document already has: a different one, even a rounding slip on an otherwise-correct
+        rate, makes Hacienda reject it with error -511 "El tipo de cambio es diferente al indicado en el
+        documento de referencia". Copy invoice_currency_rate from the reversed entry straight into the
+        note's own creation values, so it is never written to an already-created move: invoice_currency_rate
+        is a precompute=True stored compute field, so a value present here is kept as-is and skips its
+        compute, which is what lets this work -- a write() on that field once the note already exists (e.g.
+        from action_post, after _cr_refer_to_reversed_entry sets reference_code_id) can unbalance the entry
+        on Odoo 19 when the note has tax lines (see T004279; not fixed here, that is core's bug), so the
+        copy must happen here and nowhere later.
+
+        A note made through the reversal wizard with "Código Referencia" already chosen carries
+        reference_code_id in these same vals (account.move._reverse_moves + AccountMoveReversal.
+        _prepare_default_reversal), so whether it is a whole annulment is already known. "Código
+        Referencia" is only required by the view for out_refund/in_refund, though (see
+        account_move_reversal_views.xml): a user reversing an out_invoice can leave it empty, and
+        AccountMoveReversal._prepare_default_reversal sets invoice_currency_rate itself in that case,
+        straight in these same vals -- not here, and unconditionally (no heuristic needed: that wizard
+        never lets the user shrink the amount before the note is created, so every note it builds for
+        an out_invoice is, at creation time, a full copy of the invoice). See that method's own
+        docstring for why: core's reverse_moves() -> copy() sends the lines in `line_ids`, not
+        `invoice_line_ids`, so _cr_is_whole_reversal_vals below -- which only reads invoice_line_ids --
+        cannot preview that path either.
+
+        A note made outside the wizard (backend, an import, another module) only carries
+        reversed_entry_id: _cr_refer_to_reversed_entry decides "01" vs "02 Corrige monto" later, at
+        action_post, by comparing amount_total with the reversed entry once the note already exists --
+        too late to copy the rate safely (and self.new(vals) does not help here: unlike a real record,
+        it never runs the dynamic-lines sync that builds line_ids, so its amount_total reads back as 0
+        regardless of invoice_line_ids). _cr_is_whole_reversal_vals previews the SAME comparison straight
+        from these creation values with account.tax.compute_all -- the same legacy, still-accurate tax
+        API _cr_einvoice_negative_lines already relies on elsewhere in this file to total what is
+        actually reported to Hacienda -- instead of a real amount_total. It only answers when the vals
+        are a plain, ordinary line (no out-of-the-ordinary many2one/many2many command on tax_ids):
+        anything it does not recognize is answered as "not a whole reversal", the same, conservative
+        outcome as before this fix, rather than risk forcing the wrong rate from a guess.
+
+        A partial reversal ("02 Corrige monto") is left untouched either way: only a whole annulment is
+        covered. reversed_entry_id may be a dangling id (a stale value, a bad import): browse() alone would
+        raise and take down the whole batch's create(), so its existence is checked first."""
+        reference_code_1 = self.env.ref('cr_electronic_invoice.ReferenceCode_1', raise_if_not_found=False)
+        if not reference_code_1:
+            return
+        for vals in vals_list:
+            if vals.get('move_type') != 'out_refund' or 'invoice_currency_rate' in vals:
+                continue
+            reversed_entry_id = vals.get('reversed_entry_id')
+            if not reversed_entry_id:
+                continue
+            reversed_entry = self.env['account.move'].browse(reversed_entry_id).exists()
+            if not reversed_entry or not reversed_entry.invoice_currency_rate:
+                continue
+            reference_code_id = vals.get('reference_code_id')
+            whole = reference_code_id == reference_code_1.id if reference_code_id else \
+                self._cr_is_whole_reversal_vals(vals, reversed_entry)
+            if whole:
+                vals['invoice_currency_rate'] = reversed_entry.invoice_currency_rate
+
+    def _cr_is_whole_reversal_vals(self, vals, reversed_entry):
+        """Whether out_refund creation values vals would reverse the whole amount_total of reversed_entry,
+        approximating the comparison _cr_refer_to_reversed_entry makes once the note already exists (same
+        currency, same amount_total), straight from the creation values themselves (see
+        _cr_copy_exchange_rate_on_total_reversal's docstring for why). Returns False -- "not a whole
+        reversal", the answer that leaves the rate untouched -- for anything not shaped like a plain,
+        ordinary credit note line: this is a best-effort preview, not a replacement for the real
+        computation _cr_refer_to_reversed_entry does later."""
+        if vals.get('currency_id') != reversed_entry.currency_id.id:
+            return False
+        currency = reversed_entry.currency_id
+        partner = self.env['res.partner'].browse(vals.get('partner_id'))
+        total = 0.0
+        for command in vals.get('invoice_line_ids') or []:
+            if not isinstance(command, (list, tuple)) or command[0] != 0:
+                return False
+            line_vals = command[2] or {}
+            if (line_vals.get('display_type') or 'product') != 'product':
+                continue
+            if 'price_unit' not in line_vals:
+                return False
+            tax_ids = self._cr_resolve_many2many_command_vals(line_vals.get('tax_ids'))
+            if tax_ids is None:
+                return False
+            product = self.env['product.product'].browse(line_vals.get('product_id'))
+            quantity = line_vals.get('quantity', 1.0)
+            discount = line_vals.get('discount', 0.0)
+            price_unit = line_vals['price_unit'] * (1 - discount / 100.0)
+            taxes_res = self.env['account.tax'].browse(tax_ids).compute_all(
+                price_unit, currency, quantity, product=product, partner=partner, is_refund=True)
+            total += taxes_res['total_included']
+        return not currency.compare_amounts(total, reversed_entry.amount_total)
+
+    @api.model
+    def _cr_resolve_many2many_command_vals(self, commands):
+        """Final ids a many2many creation value (e.g. a line's tax_ids) resolves to: a plain list of ids, or
+        a list of Command tuples using only link (4), clear (5) or set (6) -- the shapes a brand new line
+        realistically takes. Anything else (create, update, unlink, delete: no existing record to update,
+        unlink or delete yet on a line that does not exist) returns None: not confidently resolvable
+        without side effects, so the caller treats it as unknown."""
+        if commands is None:
+            return []
+        if not isinstance(commands, (list, tuple)):
+            return None
+        if commands and not isinstance(commands[0], (list, tuple)):
+            return list(commands)
+        ids = []
+        for command in commands:
+            if not isinstance(command, (list, tuple)) or not command:
+                return None
+            code = command[0]
+            if code == 4:
+                ids.append(command[1])
+            elif code == 5:
+                ids = []
+            elif code == 6:
+                ids = list(command[2])
+            else:
+                return None
+        return ids
 
     def create_partner_from_xml(self):
         if not self.partner_id and self.xml_supplier_approval:
