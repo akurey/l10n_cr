@@ -1,15 +1,8 @@
-import logging
-
 from odoo import _, fields, models
 from odoo.exceptions import UserError
 
-from odoo.addons.cr_electronic_invoice.models import api_facturae
 from odoo.addons.cr_electronic_invoice.models.identification import LEGAL_ID_CODE, clean_identification, is_legal_id
 
-_logger = logging.getLogger(__name__)
-
-# A customer waits on the checkout page while Hacienda answers.
-HACIENDA_TIMEOUT = 5
 # A customer asks for an electronic invoice in their own name: cédula física, DIMEX or NITE. Invoices to a
 # company (cédula jurídica) are set up by the sales team, who link the customer to that company.
 OWN_NAME_ID_TYPES = ('01', '03', '04')
@@ -50,27 +43,6 @@ class ResPartner(models.Model):
             raise UserError(_("The identification number must have %(lengths)s digits, with no leading zero, "
                               "dashes or spaces.", lengths=lengths))
         return number
-
-    def _cr_hacienda_lookup(self, number):
-        """Look an identification up in Hacienda's public taxpayer registry.
-
-        Returns a dict with `name`, `id_code`, `activities` (Hacienda's active ones) and `choices`
-        ([code, description]), JSON-friendly so it can wait in the session; or None when Hacienda does
-        not answer or does not know the number.
-        """
-        answer = api_facturae.get_economic_activities(self, vat=number, timeout=HACIENDA_TIMEOUT)
-        if answer.get('status') != 200:
-            _logger.info("Hacienda taxpayer lookup unavailable: %s", answer.get('text'))
-            return None
-        activities = [activity for activity in answer.get('activities') or []
-                      if activity.get('estado') == 'A' and activity.get('codigo')]
-        return {
-            'name': (answer.get('name') or '').strip(),
-            'id_code': answer.get('id_type'),
-            'activities': activities,
-            'choices': [[activity['codigo'], activity.get('descripcion') or activity['codigo']]
-                        for activity in activities],
-        }
 
     def _cr_set_einvoice_data(self, id_code, number, lookup=None, activity_code=None):
         """Save the customer's electronic invoice data on this (commercial) partner.
