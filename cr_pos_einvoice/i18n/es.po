@@ -13,3 +13,27 @@ msgstr "Medio de pago para Hacienda"
 #: model:ir.model.fields,help:cr_pos_einvoice.field_pos_payment_method__cr_payment_method_id
 msgid "How electronic documents report this payment. Left empty: cash for a cash journal, card otherwise."
 msgstr "Cómo reportan este pago los comprobantes electrónicos. Vacío: efectivo si el diario es de efectivo, tarjeta en los demás."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/account_move.py:0
+msgid "The sale this note returns has no electronic document: the note is not sent to Hacienda."
+msgstr "La venta que devuelve esta nota no tiene comprobante electrónico: la nota no se envía a Hacienda."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/account_move.py:0
+msgid "The journal %(journal)s has no electronic sequence for this document: it is not sent to Hacienda."
+msgstr "El diario %(journal)s no tiene secuencia electrónica para este comprobante: no se envía a Hacienda."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/account_move.py:0
+msgid "%(customer)s has a tax ID without identification type: an electronic ticket was issued instead of an invoice."
+msgstr "%(customer)s tiene identificación sin tipo: se emitió un tiquete electrónico en lugar de una factura."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/account_move.py:0
+msgid "This note is not linked to the sale it returns, so it is not sent to Hacienda: if that sale has an electronic document, issue the credit note from its invoice."
+msgstr "Esta nota no está ligada a la venta que devuelve, por lo que no se envía a Hacienda: si esa venta tiene comprobante electrónico, emití la nota de crédito desde su factura."

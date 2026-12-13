@@ -1,6 +1,7 @@
 import base64
 import datetime
 import os
+from unittest import SkipTest
 from unittest.mock import patch
 
 from cryptography import x509
@@ -38,6 +39,8 @@ class TestPosEinvoice(AccountTestInvoicingCommon):
     @AccountTestInvoicingCommon.setup_country('cr')
     def setUpClass(cls):
         super().setUpClass()
+        if 'number_electronic' in cls.env['pos.order']._fields:
+            raise SkipTest("cr_electronic_invoice_pos numbers the sales of the point of sale")
         cls.env.user.group_ids |= cls.env.ref('point_of_sale.group_pos_manager')
         cr = cls.env.ref('base.cr')
         company = cls.company_data['company']
@@ -80,15 +83,23 @@ class TestPosEinvoice(AccountTestInvoicingCommon):
         cls.config.payment_method_ids |= cls.card | cls.on_account
         # the standard till asks for a customer to invoice: this one gave no identification, so gets a ticket
         cls.walk_in = cls.env['res.partner'].create({'name': "Cliente de contado"})
+        # a health service at the reduced rate: its VAT is given back when it is paid by card
+        reduced = tax.copy({'name': "IVA 4 de prueba", 'amount': 4, 'iva_tax_code': '04'})
+        cls.health = cls.env['product.product'].create({
+            'name': "Servicio de salud de prueba", 'cabys_code': '9312100000000', 'available_in_pos': True,
+            'type': 'service', 'taxes_id': [Command.set(reduced.ids)], 'list_price': 1000,
+            'iva_devuelto_tarjeta': True})
 
-    def _sell(self, quantity=1, partner=False, refunded=None, to_invoice=True, payments=None):
+    def _sell(self, quantity=1, partner=False, refunded=None, to_invoice=True, payments=None, product=None):
         """A paid order as the till leaves it; nothing reaches Hacienda."""
         total = 1000 * quantity
         if not self.config.current_session_id:
             self.config.open_ui()
-        line = {'product_id': self.product.id, 'qty': quantity, 'price_unit': 1000,
-                'tax_ids': [Command.set(self.product.taxes_id.ids)], 'price_subtotal_incl': total,
-                'price_subtotal': self.company_data['company'].currency_id.round(total / 1.13)}
+        product = product or self.product
+        line = {'product_id': product.id, 'qty': quantity, 'price_unit': 1000,
+                'tax_ids': [Command.set(product.taxes_id.ids)], 'price_subtotal_incl': total,
+                'price_subtotal': self.company_data['company'].currency_id.round(
+                    total / (1 + product.taxes_id.amount / 100))}
         if refunded:
             line['refunded_orderline_id'] = refunded.lines.id
         order = self.env['pos.order'].create({
@@ -164,3 +175,116 @@ class TestPosEinvoice(AccountTestInvoicingCommon):
         order = self._sell(to_invoice=False)
         self.assertEqual(order.state, 'paid')
         self.assertFalse(order.account_move)
+
+    def _notes(self, move):
+        return ' '.join(str(body) for body in move.message_ids.mapped('body'))
+
+    def test_card_sale_gives_back_the_reduced_vat(self):
+        invoice = self._sell(product=self.health, payments=[(self.card, 1000)]).account_move
+        self.assertEqual(invoice.tipo_documento, 'TE')
+        self.assertAlmostEqual(invoice.amount_total, 961.54, 2)
+        self.assertAlmostEqual(sum(invoice.line_ids.mapped('balance')), 0)
+        xml = self._signed_xml(invoice, 'TiqueteElectronico_V4.4.xsd')
+        self.assertAlmostEqual(float(self._text(xml, 'TotalIVADevuelto')), 38.46, 2)
+        self.assertAlmostEqual(float(self._text(xml, 'TotalComprobante')), 961.54, 2)
+        # the till charged 1000: what was given back stays as the customer's credit, and the session still closes
+        session = self.config.current_session_id
+        session.action_pos_session_closing_control()
+        self.assertEqual(session.state, 'closed')
+
+    def test_refund_gives_back_the_same_amount_as_the_sale(self):
+        sale = self._sell(product=self.health, payments=[(self.card, 1000)])
+        # given back in cash: the note mirrors the document it reverses
+        note = self._sell(quantity=-1, refunded=sale, product=self.health).account_move
+        self.assertAlmostEqual(note.amount_total, sale.account_move.amount_total)
+        self.assertEqual(note.reference_code_id, self.env.ref('cr_electronic_invoice.ReferenceCode_1'))
+        self._signed_xml(note, 'NotaCreditoElectronica_V4.4.xsd')
+
+    def _assert_not_electronic(self, note):
+        self.assertEqual(note.state, 'posted')
+        self.assertEqual(note.tipo_documento, 'disabled')
+        self.assertFalse(note.number_electronic)
+        self.assertIn('Hacienda', self._notes(note))
+        note.generate_and_send_invoice()
+        self.assertEqual(note.state_tributacion, 'na')
+
+    def test_refund_of_a_sale_made_with_electronic_invoicing_disabled(self):
+        company = self.company_data['company']
+        company.frm_ws_ambiente = 'disabled'
+        sale = self._sell()
+        company.frm_ws_ambiente = 'api-stag'
+        self._assert_not_electronic(self._sell(quantity=-1, refunded=sale).account_move)
+
+    def test_invoiced_refund_of_a_sale_without_invoice(self):
+        sale = self._sell(to_invoice=False)
+        self._assert_not_electronic(self._sell(quantity=-1, refunded=sale).account_move)
+
+    def test_customer_without_identification_type_gets_a_ticket(self):
+        self.customer.identification_id = False
+        sale = self._sell(partner=self.customer)
+        invoice = sale.account_move
+        self.assertEqual(invoice.state, 'posted')
+        self.assertEqual(invoice.tipo_documento, 'TE')
+        self.assertIn('identification', self._notes(invoice))
+        self._signed_xml(invoice, 'TiqueteElectronico_V4.4.xsd')
+        note = self._sell(quantity=-1, partner=self.customer, refunded=sale).account_move
+        self._signed_xml(note, 'NotaCreditoElectronica_V4.4.xsd')
+
+    def test_export_customer_gets_an_export_invoice(self):
+        journal = self.company_data['default_journal_sale']
+        journal.FEE_sequence_id = self.env['ir.sequence'].create(
+            {'name': 'FEE', 'padding': 10, 'company_id': journal.company_id.id})
+        buyer = self.env['res.partner'].create({
+            'name': "Cliente del exterior", 'export': True, 'vat': 'ES12345678',
+            'country_id': self.env.ref('base.es').id, 'email': 'export@example.com',
+            'identification_id': self.env['identification.type'].search([('code', '=', '05')], limit=1).id})
+        invoice = self._sell(partner=buyer).account_move
+        self.assertEqual(invoice.tipo_documento, 'FEE')
+        self._signed_xml(invoice, 'FacturaElectronicaExportacion_V4.4.xsd')
+
+    def test_export_customer_without_tax_id(self):
+        journal = self.company_data['default_journal_sale']
+        journal.FEE_sequence_id = self.env['ir.sequence'].create(
+            {'name': 'FEE', 'padding': 10, 'company_id': journal.company_id.id})
+        buyer = self.env['res.partner'].create(
+            {'name': "Turista", 'export': True, 'country_id': self.env.ref('base.es').id})
+        invoice = self._sell(partner=buyer).account_move
+        self.assertEqual(invoice.tipo_documento, 'FEE')
+        self._signed_xml(invoice, 'FacturaElectronicaExportacion_V4.4.xsd')
+
+    def test_rejected_ticket_of_a_customer_without_identification_type_is_replaced(self):
+        self.customer.identification_id = False
+        invoice = self._sell(partner=self.customer).account_move
+        rejected_key = invoice.number_electronic
+        invoice.state_tributacion = 'rechazado'
+        with patch.object(api_facturae, 'get_token_hacienda',
+                          side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
+            invoice.action_cr_einvoice_replace()
+        self.assertEqual(invoice.tipo_documento, 'TE')
+        self.assertNotEqual(invoice.number_electronic, rejected_key)
+
+    def test_invoice_address_gets_the_invoice_of_its_company(self):
+        address = self.env['res.partner'].create(
+            {'name': "Facturación", 'type': 'invoice', 'parent_id': self.customer.id})
+        invoice = self._sell(partner=address).account_move
+        self.assertEqual(invoice.partner_id, self.customer)
+        self.assertEqual(invoice.tipo_documento, 'FE')
+
+    def test_new_sale_of_an_exchange_keeps_its_own_means_of_payment(self):
+        sale = self._sell(payments=[(self.cash, 1000)])
+        card_method = self.card._cr_hacienda_payment_method()
+        exchange = self._sell(quantity=2, payments=[(self.card, 2000)], to_invoice=False)
+        exchange.lines.refunded_orderline_id = sale.lines
+        self.assertEqual(exchange._prepare_invoice_vals()['payment_methods_id'], card_method.id)
+
+    def test_return_without_the_original_sale_says_so(self):
+        note = self._sell(quantity=-1).account_move
+        self._assert_not_electronic(note)
+        self.assertIn("not linked to the sale", self._notes(note))
+
+    def test_journal_without_sequence_says_so(self):
+        self.company_data['default_journal_sale'].TE_sequence_id = False
+        invoice = self._sell().account_move
+        self.assertEqual(invoice.state, 'posted')
+        self.assertFalse(invoice.number_electronic)
+        self.assertIn('sequence', self._notes(invoice))
