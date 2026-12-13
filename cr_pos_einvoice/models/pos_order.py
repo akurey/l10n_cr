@@ -105,7 +105,7 @@ class PosOrder(models.Model):
 
     def _cr_is_sale_on_account(self):
         """Whether part of the sale stays on the customer's account."""
-        if not self.company_id._cr_pos_issues_electronic_documents():
+        if not self.payment_ids or not self.company_id._cr_pos_issues_electronic_documents():
             return False
         on_account = self.payment_ids.filtered(lambda p: p.payment_method_id.type == 'pay_later')
         return self.currency_id.compare_amounts(sum(on_account.mapped('amount')), 0) > 0
