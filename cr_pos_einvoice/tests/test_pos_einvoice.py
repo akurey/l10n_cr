@@ -480,6 +480,16 @@ class TestPosEinvoice(AccountTestInvoicingCommon):
         self.customer.property_payment_term_id = term
         invoice = self._sell(partner=self.customer, payments=[(self.on_account, 1000)]).account_move
         self.assertEqual(invoice.invoice_payment_term_id, term)
+        xml = self._signed_xml(invoice, 'FacturaElectronica_V4.4.xsd')
+        self.assertEqual(self._text(xml, 'CondicionVenta'), '02')
+        self.assertEqual(self._text(xml, 'PlazoCredito'), '15')
+
+    def test_ticket_on_account_from_the_till_is_a_credit_sale(self):
+        """The cashier asks for no invoice: the ticket states the sale condition and the term too."""
+        invoice = self._sync(partner=self.customer, method=self.on_account).account_move
+        xml = self._signed_xml(invoice, 'TiqueteElectronico_V4.4.xsd')
+        self.assertEqual(self._text(xml, 'CondicionVenta'), '02')
+        self.assertEqual(self._text(xml, 'PlazoCredito'), '8')
 
     def _payment_term(self, days):
         line = {'value': 'percent', 'value_amount': 100, 'nb_days': days}
