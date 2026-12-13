@@ -99,5 +99,8 @@ class ResPartner(models.Model):
 
     @api.onchange('vat')
     def onchange_vat(self):
+        if self.env.context.get('cr_pos_lookup'):
+            # the till of cr_pos_einvoice does its own lookup
+            return
         errors = self.definir_informacion(self.vat) if self.vat else []
         self.hacienda_query_warning = '\n'.join(errors) or False

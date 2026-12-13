@@ -52,3 +52,15 @@ msgstr "El punto de venta necesita este contacto para las ventas sin cliente."
 #: code:addons/cr_pos_einvoice/models/res_partner.py:0
 msgid "The contact of the sales without a customer has no identification and no email."
 msgstr "El contacto de las ventas sin cliente no lleva identificación ni correo."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/res_partner.py:0
+msgid "No answer from Hacienda"
+msgstr "Hacienda no respondió"
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/res_partner.py:0
+msgid "Hacienda did not answer or does not know this number. Check the name and the identification type, and continue with the sale."
+msgstr "Hacienda no respondió o no conoce ese número. Revise el nombre y el tipo de identificación, y siga con la venta."

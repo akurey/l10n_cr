@@ -27,6 +27,9 @@ credit note referring to it, marked or not.
 
 An invoice is asked for before the sale is validated: a sale that already has its ticket keeps it.
 
+When the cashier types the identification number of a customer, the name, the identification type and the economic
+activity come from Hacienda. When Hacienda does not answer, a warning says so and the sale goes on.
+
 Sales without a document:
 
 * A sale of zero total, and the return of a sale that never had a document.
