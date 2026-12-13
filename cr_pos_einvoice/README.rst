@@ -13,6 +13,10 @@ Configuration
 * Set the Hacienda payment method on each payment method of the point of sale, above all on cards and SINPE. Left
   empty: cash for a cash journal, card for a payment terminal, bank transfer otherwise. A sale paid with several
   methods reports the one of the largest payment.
+* A SINPE Móvil method (Hacienda code 06) asks the cashier for the reference number of each payment and refuses one
+  that already paid another sale. *Unique Reference Required* on the payment method turns this on for transfers too.
+  The till needs a connection to check the number. A sale already charged that reaches the server with a repeated number is kept, with a note
+  on the order to check both payments.
 * A sale on account is a credit sale: it keeps the customer's credit term. Without one, or with an immediate one,
   it takes *8 days (point of sale on account)*, whose days can be changed in the payment terms of Accounting. A term that gives time needs its sale
   condition: without it the document is not made and the order says so.

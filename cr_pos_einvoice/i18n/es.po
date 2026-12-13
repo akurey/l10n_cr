@@ -93,3 +93,57 @@ msgstr "Esta nota no está ligada a la venta que devuelve, por lo que no se env�
 #: model:account.payment.term,name:cr_pos_einvoice.payment_term_on_account
 msgid "8 days (point of sale on account)"
 msgstr "8 días (venta a cuenta en el punto de venta)"
+
+#. module: cr_pos_einvoice
+#: model:ir.model.fields,field_description:cr_pos_einvoice.field_pos_payment_method__cr_unique_reference
+msgid "Unique Reference Required"
+msgstr "Exige referencia única"
+
+#. module: cr_pos_einvoice
+#: model:ir.model.fields,help:cr_pos_einvoice.field_pos_payment_method__cr_unique_reference
+msgid "The till asks for the reference number of each payment and refuses one that already paid another sale. Set for SINPE Móvil; enable it for transfers as well if wanted."
+msgstr "La caja pide el número de referencia de cada pago y rechaza uno que ya pagó otra venta. Activo para SINPE Móvil; se puede activar también para transferencias."
+
+#. module: cr_pos_einvoice
+#. odoo-javascript
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/pos_payment.py:0
+#: code:addons/cr_pos_einvoice/static/src/app/payment_reference.js:0
+msgid "The reference %(reference)s already paid %(order)s."
+msgstr "La referencia %(reference)s ya pagó %(order)s."
+
+#. module: cr_pos_einvoice
+#. odoo-javascript
+#: code:addons/cr_pos_einvoice/static/src/app/payment_reference.js:0
+msgid "Reference number of the %s payment"
+msgstr "Número de referencia del pago con %s"
+
+#. module: cr_pos_einvoice
+#. odoo-javascript
+#: code:addons/cr_pos_einvoice/static/src/app/payment_reference.js:0
+msgid "The reference cannot be checked"
+msgstr "No se puede comprobar la referencia"
+
+#. module: cr_pos_einvoice
+#. odoo-javascript
+#: code:addons/cr_pos_einvoice/static/src/app/payment_reference.js:0
+msgid "Try again with a connection, or charge with another payment method."
+msgstr "Intentá de nuevo con conexión, o cobrá con otro medio de pago."
+
+#. module: cr_pos_einvoice
+#. odoo-javascript
+#: code:addons/cr_pos_einvoice/static/src/app/payment_reference.js:0
+msgid "Reference already used"
+msgstr "Referencia ya usada"
+
+#. module: cr_pos_einvoice
+#. odoo-javascript
+#: code:addons/cr_pos_einvoice/static/src/app/payment_reference.js:0
+msgid "The reference %s is on two payments of this sale."
+msgstr "La referencia %s está en dos pagos de esta venta."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/pos_payment.py:0
+msgid "%s Check both payments in the bank."
+msgstr "%s Revisá los dos pagos en el banco."

@@ -14,7 +14,7 @@ from lxml import etree
 from odoo import Command, fields
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 from odoo.addons.cr_electronic_invoice.models import api_facturae
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, ValidationError
 from odoo.tests import tagged
 from odoo.tools.misc import file_path
 
@@ -183,7 +183,7 @@ class TestPosEinvoice(AccountTestInvoicingCommon):
         self.assertEqual(invoice.state, 'posted')
         self.assertFalse(invoice.number_electronic)
 
-    def _sync(self, quantity=1, partner=False, refunded=None, to_invoice=False, method=None):
+    def _sync(self, quantity=1, partner=False, refunded=None, to_invoice=False, method=None, reference=False):
         """A paid order as the till sends it, at once or when the signal comes back."""
         total = 1000 * quantity
         if not self.config.current_session_id:
@@ -199,11 +199,52 @@ class TestPosEinvoice(AccountTestInvoicingCommon):
             'partner_id': partner and partner.id, 'to_invoice': to_invoice, 'date_order': fields.Datetime.now(),
             'amount_total': total, 'amount_paid': total, 'amount_return': 0,
             'amount_tax': total - line['price_subtotal'], 'lines': [Command.create(line)],
-            'payment_ids': [Command.create({'amount': total, 'payment_method_id': (method or self.cash).id})]}
+            'payment_ids': [Command.create({'amount': total, 'payment_method_id': (method or self.cash).id,
+                                            'payment_ref_no': reference})]}
         with patch.object(api_facturae, 'get_token_hacienda',
                           side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
             self.env['pos.order'].sync_from_ui([data])
         return self.env['pos.order'].search([('uuid', '=', uid)])
+
+    def _sinpe(self, name="SINPE de prueba"):
+        method = self.env['pos.payment.method'].create(
+            {'name': name, 'journal_id': self.company_data['default_journal_bank'].id,
+             'cr_payment_method_id': self.env.ref('cr_electronic_invoice.PaymentMethods_6').id})
+        self.config.current_session_id.action_pos_session_closing_control()
+        self.config.payment_method_ids |= method
+        return method
+
+    def test_each_payment_method_reaches_the_document_with_its_code(self):
+        sinpe = self._sinpe()
+        for method, code in ((self.cash, '01'), (self.card, '02'), (self.on_account, '04'), (sinpe, '06')):
+            order = self._sell(partner=self.customer, payments=[(method, 1000)])
+            xml = self._signed_xml(order.account_move, 'FacturaElectronica_V4.4.xsd')
+            self.assertEqual(self._text(xml, 'TipoMedioPago'), code, method.name)
+
+    def test_a_sinpe_reference_pays_one_sale(self):
+        sinpe = self._sinpe()
+        self.assertTrue(sinpe.cr_unique_reference)
+        self.assertFalse(self.card.cr_unique_reference)
+        other = self._sinpe("Otro SINPE de prueba")
+        first = self._sync(method=sinpe, reference='AB123')
+        Payment = self.env['pos.payment']
+        self.assertEqual(Payment.cr_reference_used(sinpe.id, ' ab123 '), first.display_name)
+        self.assertEqual(Payment.cr_reference_used(other.id, 'AB123'), first.display_name)
+        self.assertFalse(Payment.cr_reference_used(sinpe.id, 'AB%'))
+        self.assertFalse(Payment.cr_reference_used(sinpe.id, 'AB123', first.uuid), "its own sale")
+        # a sale the till already charged is kept, with a note for who reconciles
+        repeated = self._sync(method=other, reference='ab123 ')
+        self.assertEqual((repeated.payment_ids.payment_ref_no, repeated.account_move.state), ('ab123', 'posted'))
+        self.assertIn('Check both payments', ''.join(repeated.message_ids.mapped('body')))
+        # anywhere else the repeated reference is rejected
+        with self.assertRaisesRegex(ValidationError, 'already paid'), self.env.cr.savepoint():
+            repeated.payment_ids.write({'payment_ref_no': 'AB123'})
+        self.assertEqual(self._sync(method=sinpe, reference='AB124').account_move.state, 'posted')
+
+    def test_other_methods_may_repeat_a_reference(self):
+        self._sync(method=self.card, reference='123456')
+        self.assertEqual(self._sync(method=self.card, reference='123456').account_move.state, 'posted')
+        self.assertFalse(self.env['pos.payment'].cr_reference_used(self.card.id, '123456'))
 
     def test_sale_without_customer_is_a_ticket_of_the_final_consumer(self):
         order = self._sync()

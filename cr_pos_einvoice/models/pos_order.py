@@ -1,4 +1,4 @@
-from odoo import fields, models
+from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
 
 
@@ -8,6 +8,10 @@ class PosOrder(models.Model):
     # marked to invoice by the module, not by the cashier
     cr_auto_ticket = fields.Boolean(readonly=True, copy=False)
     cr_ticket_error = fields.Text("Missing electronic document", readonly=True, copy=False)
+
+    @api.model
+    def sync_from_ui(self, orders):
+        return super(PosOrder, self.with_context(cr_from_till=True)).sync_from_ui(orders)
 
     def _cr_needs_ticket(self):
         """Every sale of a company that issues electronic documents has one, also when the cashier asked for no
