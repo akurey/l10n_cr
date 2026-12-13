@@ -74,6 +74,15 @@ class PosOrder(models.Model):
         vals = super()._prepare_invoice_vals()
         if self.payment_ids and self.company_id._cr_pos_issues_electronic_documents():
             vals['payment_methods_id'] = self._cr_hacienda_payment_method().id
+            # an invoice address has no identification of its own: the document goes to the company it belongs to
+            partner = self.env['res.partner'].browse(vals.get('partner_id'))
+            if not partner.identification_id and partner.commercial_partner_id.identification_id:
+                vals['partner_id'] = partner.commercial_partner_id.id
+            # a credit note mirrors the document it reverses, so it gives back the same VAT whatever the refund's
+            # means of payment
+            original = self.refunded_order_id.account_move
+            if vals['move_type'] == 'out_refund' and original.number_electronic and original.payment_methods_id:
+                vals['payment_methods_id'] = original.payment_methods_id.id
         # a customer chosen without asking for an invoice gets a ticket too; a return stays a credit note
         if self.env.context.get('cr_pos_ticket') and vals['move_type'] == 'out_invoice':
             vals['tipo_documento'] = 'TE'

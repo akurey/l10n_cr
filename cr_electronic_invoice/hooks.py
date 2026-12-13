@@ -13,3 +13,9 @@ def set_partner_placeholder(env):
 
 def post_init_hook(env):
     set_partner_placeholder(env)
+    fill_iva_codes(env)
+
+
+def fill_iva_codes(env):
+    """The VAT of the standard chart of accounts (installed before this module) gets its codes of the rate."""
+    env['account.tax'].with_context(active_test=False).search([('country_id.code', '=', 'CR')])._cr_fill_iva_codes()
