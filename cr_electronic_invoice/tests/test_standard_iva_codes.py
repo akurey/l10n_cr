@@ -7,10 +7,16 @@ class TestStandardIvaCodes(TransactionCase):
     """The VAT of the standard chart of accounts has no codes of the rate: the XML came out with «False» and «N/A»,
     invalid against the schema."""
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.group = cls.env['account.tax.group'].create(
+            {'name': 'IVA de prueba', 'country_id': cls.env.ref('base.cr').id})
+
     def _tax(self, amount, **vals):
         return self.env['account.tax'].create({
-            'name': 'IVA prueba %s' % amount, 'amount': amount, 'type_tax_use': 'sale',
-            'country_id': self.env.ref('base.cr').id, **vals})
+            'name': f'IVA prueba {amount}', 'amount': amount, 'type_tax_use': 'sale',
+            'country_id': self.env.ref('base.cr').id, 'tax_group_id': self.group.id, **vals})
 
     def test_the_general_rate_gets_its_codes(self):
         tax = self._tax(13)

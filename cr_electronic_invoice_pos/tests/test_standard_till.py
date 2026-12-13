@@ -15,7 +15,8 @@ class TestStandardTill(TransactionCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.company = cls.env.company
-        cls.company.vat = '3101000000'
+        cls.company.write({'country_id': cls.env.ref('base.cr').id, 'vat': '3101000000',
+                           'frm_ws_ambiente': 'api-stag'})
         cls.config = cls.env['pos.config'].create({'name': 'Caja estandar prueba'})
         cls.session = cls.env['pos.session'].create({'config_id': cls.config.id, 'user_id': cls.env.uid})
 
@@ -83,6 +84,40 @@ class TestStandardTill(TransactionCase):
         self.company.vat = False
         with self.assertRaises(UserError):
             config.create_sequences()
+
+    def test_a_company_without_electronic_invoicing_sells_without_key_nor_identification(self):
+        self.company.write({'vat': False, 'frm_ws_ambiente': 'disabled'})
+        config = self.config
+        config.TE_sequence_id = config.FE_sequence_id = config.NC_sequence_id = False
+        with patch.object(PosOrder, 'action_pos_order_paid', autospec=True, side_effect=self._paid):
+            sale = self._order()
+            sale.action_pos_order_paid()
+            # two returns: the placeholder of the first one must not collide with the second one's
+            first = self._order(pos_order_id=sale.id)
+            first.action_pos_order_paid()
+            first.flush_recordset()  # the next one comes in another request
+            second = self._order(pos_order_id=sale.id)
+            second.action_pos_order_paid()
+        self.assertEqual(sale.state, 'paid')
+        self.assertFalse(sale.number_electronic)
+        self.assertFalse(first.number_electronic or second.number_electronic)
+        self.assertFalse(config.TE_sequence_id or config.FE_sequence_id or config.NC_sequence_id)
+
+    def test_a_company_of_another_country_takes_no_key(self):
+        self.company.country_id = self.env.ref('base.pa')
+        with patch.object(PosOrder, 'action_pos_order_paid', autospec=True, side_effect=self._paid):
+            order = self._order()
+            order.action_pos_order_paid()
+        self.assertFalse(order.number_electronic)
+
+    def test_a_return_of_the_standard_till_takes_no_consecutive(self):
+        self.config.create_sequences()
+        before = self.config.TE_sequence_id.number_next_actual
+        with patch.object(PosOrder, 'action_pos_order_paid', autospec=True, side_effect=self._paid):
+            order = self._order(amount_total=-1000, amount_paid=-1000)
+            order.action_pos_order_paid()
+        self.assertFalse(order.number_electronic)
+        self.assertEqual(self.config.TE_sequence_id.number_next_actual, before)
 
     def test_the_xml_builder_the_till_calls_exists(self):
         """The POS called a builder that does not exist."""

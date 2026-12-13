@@ -50,7 +50,7 @@ class PosConfig(models.Model):
                 continue
             inv_cedula = config.journal_id.company_id.vat
             if not inv_cedula:
-                raise UserError('You must configure the identification on the company')
+                raise UserError(self.env._('You must configure the identification on the company'))
             inv_cedula = str(inv_cedula).zfill(12)
             sucursal = str(config.sucursal).zfill(3)
             terminal = str(config.terminal).zfill(5)
@@ -59,7 +59,7 @@ class PosConfig(models.Model):
                     continue
                 config[field_name] = self.env['ir.sequence'].sudo().create({
                     'name': name + config.name,
-                    'code': 'sequence.pos.%s.%s' % (kind, config.id),
+                    'code': f'sequence.pos.{kind}.{config.id}',
                     'prefix': '506%(day)s%(month)s%(y)s' + inv_cedula + sucursal + terminal + tipo_doc,
                     'suffix': "1%(h12)s%(day)s%(month)s%(y)s",
                     'padding': 10,
@@ -177,11 +177,21 @@ class PosOrder(models.Model):
                         'pos.order.recovery')
         return super().create(vals_list)
 
+    def _cr_issues_electronic_documents(self):
+        """A company of another country, or with the electronic invoicing disabled, takes no key and needs neither
+        sequences nor identification to sell."""
+        self.ensure_one()
+        company = self.company_id
+        return company.country_id.code == 'CR' and company.frm_ws_ambiente not in (False, 'disabled')
+
     def action_pos_order_paid(self):
         without_key = self.env['pos.order']
         for order in self:
             config = order.session_id.config_id
-            if order.pos_order_id:
+            if not order._cr_issues_electronic_documents():
+                if order.number_electronic == '/':
+                    order.number_electronic = False  # the placeholder of create(): it must stay unique
+            elif order.pos_order_id:
                 # credit note of another order
                 config.sudo().create_sequences()
                 if order.tipo_documento == 'FE':
@@ -192,14 +202,15 @@ class PosOrder(models.Model):
                     order.tipo_documento = 'NC'
                     order.number_electronic = config.NC_sequence_id.next_by_id()
                 order.sequence = order.number_electronic[21:41]
-            elif not order.number_electronic:
+            elif not order.number_electronic and order.amount_total >= 0:
+                # a return made on the standard till is not a ticket nor an invoice: it takes no key
                 without_key |= order
         result = super().action_pos_order_paid()
         # A sale made on the standard till: nothing in its screen gives the key, it is given here, once the order is
         # paid (a consecutive taken before the payment is validated would leave a gap when that fails). The
         # sequences of a new till are created now (with a clear error when the company has no identification)
         # instead of leaving a paid order with no key that never reaches Hacienda.
-        for order in without_key.filtered(lambda o: o.state in ('paid', 'done', 'invoiced')):
+        for order in without_key.filtered(lambda o: o.state in ('paid', 'done')):
             config = order.session_id.config_id
             config.sudo().create_sequences()
             # an invoice for a customer with identification, a ticket for the rest

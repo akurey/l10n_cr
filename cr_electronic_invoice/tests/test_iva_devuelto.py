@@ -15,13 +15,14 @@ class TestIvaDevuelto(TransactionCase):
         cls.card = cls.env.ref('cr_electronic_invoice.PaymentMethods_2')
         cls.cash = cls.env.ref('cr_electronic_invoice.PaymentMethods_1')
         country = cls.env.company.account_fiscal_country_id.id
+        group = cls.env['account.tax.group'].create({'name': 'IVA de prueba', 'country_id': country})
         cls.tax_4 = cls.env['account.tax'].create({
             'name': 'IVA 4% salud', 'amount': 4.0, 'type_tax_use': 'sale', 'country_id': country,
-            'iva_tax_code': '04',
+            'iva_tax_code': '04', 'tax_group_id': group.id,
         })
         cls.tax_13 = cls.env['account.tax'].create({
             'name': 'IVA 13%', 'amount': 13.0, 'type_tax_use': 'sale', 'country_id': country,
-            'iva_tax_code': '08',
+            'iva_tax_code': '08', 'tax_group_id': group.id,
         })
         cls.consult = cls.env['product.product'].create({
             'name': 'Consulta médica', 'iva_devuelto_tarjeta': True, 'taxes_id': [Command.set(cls.tax_4.ids)],
