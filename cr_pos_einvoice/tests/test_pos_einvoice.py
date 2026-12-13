@@ -167,6 +167,15 @@ class TestPosEinvoice(AccountTestInvoicingCommon):
         xml = self._signed_xml(note, 'NotaCreditoElectronica_V4.4.xsd')
         referred = xml.xpath('//*[local-name()="InformacionReferencia"]/*[local-name()="Numero"]')
         self.assertEqual([node.text for node in referred], [sale.account_move.number_electronic])
+        self.assertFalse(xml.xpath('//*[local-name()="Receptor"]'), "a ticket has no receiver, nor has its note")
+        self.assertEqual(note.reference_code_id.code, '01', 'the whole ticket is given back')
+
+    def test_part_of_a_ticket_given_back_corrects_it(self):
+        sale = self._sell(quantity=2)
+        note = self._sell(quantity=-1, refunded=sale).account_move
+        self.assertEqual(note.reference_code_id.code, '02')
+        xml = self._signed_xml(note, 'NotaCreditoElectronica_V4.4.xsd')
+        self.assertFalse(xml.xpath('//*[local-name()="Receptor"]'))
 
     def test_electronic_invoicing_disabled(self):
         self.company_data['company'].frm_ws_ambiente = 'disabled'

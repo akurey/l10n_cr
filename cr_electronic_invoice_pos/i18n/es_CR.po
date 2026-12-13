@@ -746,3 +746,9 @@ msgstr ""
 #: model_terms:ir.ui.view,arch_db:cr_electronic_invoice_pos.view_pos_config_electronic_invoice_form
 msgid "e.g. 2"
 msgstr ""
+
+#. module: cr_electronic_invoice_pos
+#. odoo-python
+#: code:addons/cr_electronic_invoice_pos/models/electronic_invoice.py:0
+msgid "The sale this note returns has no key."
+msgstr "La venta que devuelve esta nota no tiene clave."
