@@ -28,5 +28,6 @@ from . import test_report_layout
 from . import test_negative_lines
 from . import test_ticket_note
 from . import test_economic_activity
+from . import test_standard_iva_codes
 from . import test_hacienda_lookup
 from . import test_qa_t004295_exchange_rate_reversal
