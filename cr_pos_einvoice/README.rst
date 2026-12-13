@@ -20,7 +20,9 @@ A sale of the point of sale has its document, so the cashier only marks *Invoice
 
 * **Not marked**: an electronic ticket, to the chosen customer or, when there is none, to *Consumidor final*.
 * **Marked** (the point of sale asks for a customer): an electronic invoice to a customer with identification, a
-  ticket to one without it.
+  ticket to one without it or with a tax ID without identification type.
+
+An export customer gets an export invoice, marked or not.
 
 A sale made without signal gets its document when it is synchronized. The return of a sale that has a document is a
 credit note referring to it, marked or not.
@@ -34,4 +36,12 @@ Sales without a document:
   It is saved anyway, with the reason on the order; the filter *Without electronic document* lists them. After
   correcting the data, *Invoice* on the order makes the document. A return and a new sale are made as two orders.
 
-Not to be installed with ``cr_electronic_invoice_pos``, which also numbers the sales of the point of sale.
+The credit note of a return refers to the sale's document, with the payment method of that document. When the sale has no electronic document, the note is not sent to Hacienda. So is a document whose type
+has no electronic sequence on the journal. In both cases the document's history says why. A return with no link to
+the original sale is not sent either: issue that credit note from the sale's invoice.
+
+Paid by card, the VAT of the health services at the reduced rate is given back on the document (IVA Devuelto). The
+till still charges the whole price: the difference stays as credit on the customer's account.
+
+With ``cr_electronic_invoice_pos`` installed, which numbers the sales of the point of sale itself, this module does
+nothing.
