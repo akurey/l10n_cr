@@ -1,6 +1,6 @@
 {
     'name': 'Facturación electrónica Costa Rica: Punto de Venta',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.1.0',
     'author': 'Odoo CR',
     'license': 'AGPL-3',
     'website': 'https://github.com/odoocr',
@@ -11,6 +11,8 @@
     'excludes': ['cr_electronic_invoice_pos'],
     'data': [
         'security/ir.model.access.csv',
+        'data/res_partner_data.xml',
+        'views/pos_order_views.xml',
         'views/pos_payment_method_views.xml',
     ],
 }

@@ -1,8 +1,58 @@
-from odoo import models
+from odoo import fields, models
+from odoo.exceptions import UserError, ValidationError
 
 
 class PosOrder(models.Model):
     _inherit = 'pos.order'
+
+    # marked to invoice by the module, not by the cashier
+    cr_auto_ticket = fields.Boolean(readonly=True, copy=False)
+    cr_ticket_error = fields.Text("Missing electronic document", readonly=True, copy=False)
+
+    def _cr_needs_ticket(self):
+        """Every sale of a company that issues electronic documents has one, also when the cashier asked for no
+        invoice. Returning a sale that never had a document gives no credit note."""
+        self.ensure_one()
+        if (self.to_invoice or self.account_move or self.state == 'cancel' or not self.config_id.invoice_journal_id
+                or not self.company_id._cr_pos_issues_electronic_documents()):
+            return False
+        sign = self.currency_id.compare_amounts(self.amount_total, 0)
+        return sign > 0 or (sign < 0 and bool(self.refunded_order_id.account_move))
+
+    def _cr_ticket_blocker(self):
+        """Why no document can be made of this sale, if it cannot."""
+        quantities = self.lines.mapped('qty')
+        if any(quantity > 0 for quantity in quantities) and any(quantity < 0 for quantity in quantities):
+            return self.env._("A return and a new sale in the same order cannot be documented: the return needs its own "
+                     "credit note.")
+        return False
+
+    def _cr_set_ticket_error(self, error):
+        self.cr_ticket_error = error
+        self.message_post(body=self.env._("This sale has no electronic document: %s", error))
+
+    def _process_saved_order(self, draft):
+        # here and not in the till: a sale made without signal gets its ticket when it is synchronized
+        if draft or not self._cr_needs_ticket():
+            return super()._process_saved_order(draft)
+        blocker = self._cr_ticket_blocker()
+        if blocker:
+            order_id = super()._process_saved_order(draft)
+            self._cr_set_ticket_error(blocker)
+            return order_id
+        vals = {'to_invoice': True, 'cr_auto_ticket': True}
+        if not self.partner_id:
+            vals['partner_id'] = self.env.ref('cr_pos_einvoice.partner_final_consumer').id
+        self.write(vals)
+        order_id = super(PosOrder, self.with_context(cr_pos_ticket=True))._process_saved_order(draft)
+        # the till downloads the PDF of the orders marked to invoice: the cashier did not ask for one
+        self.to_invoice = False
+        return order_id
+
+    def _force_create_picking_real_time(self):
+        # the ticket is an invoice: its stock leaves with it, and not again when the session closes
+        return super()._force_create_picking_real_time() or (
+            self.cr_auto_ticket and self.company_id.anglo_saxon_accounting)
 
     def _get_invoice_post_context(self):
         return {**super()._get_invoice_post_context(), 'cr_pos_einvoice': True}
@@ -24,6 +74,9 @@ class PosOrder(models.Model):
         vals = super()._prepare_invoice_vals()
         if self.payment_ids and self.company_id._cr_pos_issues_electronic_documents():
             vals['payment_methods_id'] = self._cr_hacienda_payment_method().id
+        # a customer chosen without asking for an invoice gets a ticket too; a return stays a credit note
+        if self.env.context.get('cr_pos_ticket') and vals['move_type'] == 'out_invoice':
+            vals['tipo_documento'] = 'TE'
         return vals
 
     def _generate_pos_order_invoice(self):
@@ -31,4 +84,16 @@ class PosOrder(models.Model):
         order = self
         if self.company_id._cr_pos_issues_electronic_documents():
             order = self.with_context(generate_pdf=False)
-        return super(PosOrder, order)._generate_pos_order_invoice()
+        if not self.env.context.get('cr_pos_ticket'):
+            move = super(PosOrder, order)._generate_pos_order_invoice()
+        else:
+            # the sale is paid and the customer has left: a document that cannot be made does not hold it in the
+            # till. It is kept with the reason, and Invoice makes the document once the data is corrected
+            try:
+                with self.env.cr.savepoint():
+                    move = super(PosOrder, order)._generate_pos_order_invoice()
+            except (UserError, ValidationError) as error:
+                self._cr_set_ticket_error(str(error))
+                return self.env['account.move']
+        self.filtered('cr_ticket_error').cr_ticket_error = False
+        return move

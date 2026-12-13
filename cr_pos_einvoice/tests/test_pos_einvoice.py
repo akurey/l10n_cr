@@ -2,6 +2,7 @@ import base64
 import datetime
 import os
 from unittest.mock import patch
+from uuid import uuid4
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -12,6 +13,7 @@ from lxml import etree
 from odoo import Command, fields
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 from odoo.addons.cr_electronic_invoice.models import api_facturae
+from odoo.exceptions import UserError
 from odoo.tests import tagged
 from odoo.tools.misc import file_path
 
@@ -160,7 +162,123 @@ class TestPosEinvoice(AccountTestInvoicingCommon):
         self.assertEqual(invoice.state, 'posted')
         self.assertFalse(invoice.number_electronic)
 
-    def test_sale_without_invoice(self):
-        order = self._sell(to_invoice=False)
+    def _sync(self, quantity=1, partner=False, refunded=None, to_invoice=False):
+        """A paid order as the till sends it, at once or when the signal comes back."""
+        total = 1000 * quantity
+        if not self.config.current_session_id:
+            self.config.open_ui()
+        line = {'product_id': self.product.id, 'qty': quantity, 'price_unit': 1000, 'price_subtotal_incl': total,
+                'tax_ids': [Command.set(self.product.taxes_id.ids)],
+                'price_subtotal': self.company_data['company'].currency_id.round(total / 1.13)}
+        if refunded:
+            line['refunded_orderline_id'] = refunded.lines.id
+        uid = str(uuid4())
+        data = {
+            'uuid': uid, 'name': uid, 'session_id': self.config.current_session_id.id, 'state': 'paid',
+            'partner_id': partner and partner.id, 'to_invoice': to_invoice, 'date_order': fields.Datetime.now(),
+            'amount_total': total, 'amount_paid': total, 'amount_return': 0,
+            'amount_tax': total - line['price_subtotal'], 'lines': [Command.create(line)],
+            'payment_ids': [Command.create({'amount': total, 'payment_method_id': self.cash.id})]}
+        with patch.object(api_facturae, 'get_token_hacienda',
+                          side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
+            self.env['pos.order'].sync_from_ui([data])
+        return self.env['pos.order'].search([('uuid', '=', uid)])
+
+    def test_sale_without_customer_is_a_ticket_of_the_final_consumer(self):
+        order = self._sync()
+        consumer = self.env.ref('cr_pos_einvoice.partner_final_consumer')
+        self.assertEqual(order.partner_id, consumer)
+        self.assertFalse(order.to_invoice, "the till must not download a PDF for it")
+        invoice = order.account_move
+        self.assertEqual((invoice.state, invoice.tipo_documento, invoice.partner_id), ('posted', 'TE', consumer))
+        self.assertEqual(len(invoice.number_electronic), 50)
+        xml = self._signed_xml(invoice, 'TiqueteElectronico_V4.4.xsd')
+        self.assertEqual(self._text(xml, 'Clave'), invoice.number_electronic)
+
+    def test_customer_without_asking_for_invoice_gets_a_ticket(self):
+        order = self._sync(partner=self.customer)
+        self.assertEqual(order.partner_id, self.customer)
+        self.assertEqual(order.account_move.tipo_documento, 'TE')
+        self._signed_xml(order.account_move, 'TiqueteElectronico_V4.4.xsd')
+
+    def test_customer_asking_for_invoice(self):
+        order = self._sync(partner=self.customer, to_invoice=True)
+        self.assertTrue(order.to_invoice)
+        self.assertEqual(order.account_move.tipo_documento, 'FE')
+        self._signed_xml(order.account_move, 'FacturaElectronica_V4.4.xsd')
+
+    def test_return_of_a_ticket_without_asking_for_invoice(self):
+        sale = self._sync()
+        note = self._sync(quantity=-1, partner=sale.partner_id, refunded=sale).account_move
+        self.assertEqual(note.tipo_documento, 'NC')
+        self._signed_xml(note, 'NotaCreditoElectronica_V4.4.xsd')
+
+    def test_return_of_a_sale_without_document(self):
+        sale = self._sell(to_invoice=False)
+        self.assertFalse(self._sync(quantity=-1, partner=sale.partner_id, refunded=sale).account_move)
+
+    def test_no_ticket_with_electronic_invoicing_disabled(self):
+        self.company_data['company'].frm_ws_ambiente = 'disabled'
+        order = self._sync()
+        self.assertFalse(order.account_move)
+        self.assertFalse(order.partner_id)
+
+    def test_the_session_closes_with_its_tickets(self):
+        self._sync()
+        self._sync(partner=self.customer)
+        session = self.config.current_session_id
+        session.action_pos_session_closing_control()
+        self.assertEqual(session.state, 'closed')
+
+    def _moved(self):
+        """Units of the product that left, once the session is closed."""
+        session = self.config.current_session_id
+        session.action_pos_session_closing_control()
+        self.assertEqual(session.state, 'closed')
+        return sum(self.env['stock.move'].search([('product_id', '=', self.product.id)]).mapped('product_uom_qty'))
+
+    def test_the_stock_of_a_ticket_leaves_once(self):
+        self.company_data['company'].anglo_saxon_accounting = True
+        self.config.open_ui()
+        self.config.current_session_id.update_stock_at_closing = True
+        self._sync()
+        self.assertEqual(self._moved(), 1)
+
+    def test_a_document_that_cannot_be_made_does_not_hold_the_sale(self):
+        self.customer.identification_id = False
+        order = self._sync(partner=self.customer)
         self.assertEqual(order.state, 'paid')
         self.assertFalse(order.account_move)
+        self.assertTrue(order.cr_ticket_error)
+        self.customer.identification_id = self.env['identification.type'].search([('code', '=', '02')], limit=1)
+        with patch.object(api_facturae, 'get_token_hacienda',
+                          side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
+            order.action_pos_order_invoice()
+        self.assertEqual(order.account_move.state, 'posted')
+        self.assertFalse(order.cr_ticket_error)
+
+    def test_return_and_sale_in_one_order_is_left_to_correct(self):
+        sale = self._sync()
+        total = 1000
+        line = {'product_id': self.product.id, 'price_unit': 1000,
+                'tax_ids': [Command.set(self.product.taxes_id.ids)]}
+        net = self.company_data['company'].currency_id.round(total / 1.13)
+        order = self.env['pos.order'].create({
+            'session_id': self.config.current_session_id.id, 'amount_total': total, 'amount_paid': 0,
+            'amount_return': 0, 'amount_tax': total - net, 'lines': [
+                Command.create({**line, 'qty': -1, 'price_subtotal': -net, 'price_subtotal_incl': -total,
+                                'refunded_orderline_id': sale.lines.id}),
+                Command.create({**line, 'qty': 2, 'price_subtotal': 2 * net, 'price_subtotal_incl': 2 * total})]})
+        order.add_payment({'pos_order_id': order.id, 'amount': total, 'payment_method_id': self.cash.id})
+        order._process_saved_order(False)
+        self.assertEqual(order.state, 'paid')
+        self.assertFalse(order.account_move)
+        self.assertTrue(order.cr_ticket_error)
+
+    def test_the_final_consumer_stays_anonymous(self):
+        consumer = self.env.ref('cr_pos_einvoice.partner_final_consumer')
+        for values in ({'vat': '3101000098'}, {'email': 'x@example.com'}):
+            with self.assertRaises(UserError):
+                consumer.write(values)
+        with self.assertRaises(UserError):
+            consumer.unlink()

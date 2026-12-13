@@ -16,8 +16,22 @@ Configuration
 Usage
 -----
 
-The standard point of sale asks for a customer to invoice. A customer with identification gets an electronic
-invoice; one without it, an electronic ticket. A refund that is invoiced is a credit note referring to the sale's
-document. A sale without invoice produces no electronic document.
+A sale of the point of sale has its document, so the cashier only marks *Invoice* when the customer asks for one:
+
+* **Not marked**: an electronic ticket, to the chosen customer or, when there is none, to *Consumidor final*.
+* **Marked** (the point of sale asks for a customer): an electronic invoice to a customer with identification, a
+  ticket to one without it.
+
+A sale made without signal gets its document when it is synchronized. The return of a sale that has a document is a
+credit note referring to it, marked or not.
+
+An invoice is asked for before the sale is validated: a sale that already has its ticket keeps it.
+
+Sales without a document:
+
+* A sale of zero total, and the return of a sale that never had a document.
+* One that cannot be documented, because of the customer's data or because it returns and sells in the same order.
+  It is saved anyway, with the reason on the order; the filter *Without electronic document* lists them. After
+  correcting the data, *Invoice* on the order makes the document. A return and a new sale are made as two orders.
 
 Not to be installed with ``cr_electronic_invoice_pos``, which also numbers the sales of the point of sale.

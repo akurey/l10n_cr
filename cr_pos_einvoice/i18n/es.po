@@ -13,3 +13,42 @@ msgstr "Medio de pago para Hacienda"
 #: model:ir.model.fields,help:cr_pos_einvoice.field_pos_payment_method__cr_payment_method_id
 msgid "How electronic documents report this payment. Left empty: cash for a cash journal, card otherwise."
 msgstr "Cómo reportan este pago los comprobantes electrónicos. Vacío: efectivo si el diario es de efectivo, tarjeta en los demás."
+
+#. module: cr_pos_einvoice
+#: model:ir.model.fields,field_description:cr_pos_einvoice.field_pos_order__cr_auto_ticket
+msgid "Cr Auto Ticket"
+msgstr "Tiquete automático"
+
+#. module: cr_pos_einvoice
+#: model:ir.model.fields,field_description:cr_pos_einvoice.field_pos_order__cr_ticket_error
+msgid "Missing electronic document"
+msgstr "Falta el comprobante electrónico"
+
+#. module: cr_pos_einvoice
+#: model_terms:ir.ui.view,arch_db:cr_pos_einvoice.view_pos_order_filter
+msgid "Without electronic document"
+msgstr "Sin comprobante electrónico"
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/pos_order.py:0
+msgid "A return and a new sale in the same order cannot be documented: the return needs its own credit note."
+msgstr "Una devolución y una venta nueva en la misma orden no se pueden documentar: la devolución necesita su propia nota de crédito."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/pos_order.py:0
+msgid "This sale has no electronic document: %s"
+msgstr "Esta venta no tiene comprobante electrónico: %s"
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/res_partner.py:0
+msgid "The point of sale needs this contact for the sales without a customer."
+msgstr "El punto de venta necesita este contacto para las ventas sin cliente."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/res_partner.py:0
+msgid "The contact of the sales without a customer has no identification and no email."
+msgstr "El contacto de las ventas sin cliente no lleva identificación ni correo."
