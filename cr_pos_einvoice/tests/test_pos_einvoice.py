@@ -463,7 +463,7 @@ class TestPosEinvoice(AccountTestInvoicingCommon):
                          self.env.ref('cr_pos_einvoice.payment_term_on_account'))
         xml = self._signed_xml(invoice, 'FacturaElectronica_V4.4.xsd')
         self.assertEqual(self._text(xml, 'CondicionVenta'), '02')
-        self.assertEqual(self._text(xml, 'PlazoCredito'), '30')
+        self.assertEqual(self._text(xml, 'PlazoCredito'), '8')
 
     def test_sale_on_account_keeps_the_credit_term_of_the_customer(self):
         term = self.env.ref('cr_pos_einvoice.payment_term_on_account').copy({'name': "Crédito de prueba"})

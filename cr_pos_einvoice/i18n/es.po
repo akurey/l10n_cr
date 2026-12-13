@@ -91,5 +91,5 @@ msgstr "Esta nota no está ligada a la venta que devuelve, por lo que no se env�
 
 #. module: cr_pos_einvoice
 #: model:account.payment.term,name:cr_pos_einvoice.payment_term_on_account
-msgid "30 days (point of sale on account)"
-msgstr "30 días (venta a cuenta en el punto de venta)"
+msgid "8 days (point of sale on account)"
+msgstr "8 días (venta a cuenta en el punto de venta)"

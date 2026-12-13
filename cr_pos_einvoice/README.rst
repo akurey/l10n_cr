@@ -14,7 +14,7 @@ Configuration
   empty: cash for a cash journal, card for a payment terminal, bank transfer otherwise. A sale paid with several
   methods reports the one of the largest payment.
 * A sale on account is a credit sale: it keeps the customer's credit term. Without one, or with an immediate one,
-  it takes *30 days (point of sale on account)*, whose days can be changed. A term that gives time needs its sale
+  it takes *8 days (point of sale on account)*, whose days can be changed in the payment terms of Accounting. A term that gives time needs its sale
   condition: without it the document is not made and the order says so.
 
 Usage
