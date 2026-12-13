@@ -10,8 +10,12 @@ Configuration
 
 * Set the sequences of electronic invoices, tickets and credit notes on the invoice journal of the point of sale
   (ten digits, no prefix).
-* Optionally, set the Hacienda payment method on each payment method of the point of sale. Left empty: cash for a
-  cash journal, card otherwise. A sale paid with several methods reports the one of the largest payment.
+* Set the Hacienda payment method on each payment method of the point of sale, above all on cards and SINPE. Left
+  empty: cash for a cash journal, card for a payment terminal, bank transfer otherwise. A sale paid with several
+  methods reports the one of the largest payment.
+* A sale on account is a credit sale: it keeps the customer's credit term. Without one, or with an immediate one,
+  it takes *30 days (point of sale on account)*, whose days can be changed. A term that gives time needs its sale
+  condition: without it the document is not made and the order says so.
 
 Usage
 -----
@@ -36,8 +40,9 @@ Sales without a document:
 
 * A sale of zero total, and the return of a sale that never had a document.
 * One that cannot be documented, because of the customer's data or because it returns and sells in the same order.
-  It is saved anyway, with the reason on the order; the filter *Without electronic document* lists them. After
-  correcting the data, *Invoice* on the order makes the document. A return and a new sale are made as two orders.
+  It is saved anyway, also when an invoice was asked for (the till then says it could not be made), with the reason
+  on the order; the filter *Without electronic document* lists them. After correcting the data, *Invoice* on the
+  order makes the document. A return and a new sale are made as two orders.
 
 The credit note of a return refers to the sale's document, with the payment method of that document. When the sale has no electronic document, the note is not sent to Hacienda. So is a document whose type
 has no electronic sequence on the journal. In both cases the document's history says why. A return with no link to

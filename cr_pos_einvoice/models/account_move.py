@@ -57,6 +57,9 @@ class AccountMove(models.Model):
         if self.move_type == 'out_refund':
             return 'NC'
         partner = self.partner_id
+        # left out of Hacienda by an earlier posting (no sequence then) and posted again
+        if self.tipo_documento not in ('FE', 'TE', 'FEE'):
+            self.tipo_documento = 'TE' if any(self.sudo().pos_order_ids.mapped('cr_auto_ticket')) else 'FE'
         if partner.commercial_partner_id.export:
             self.tipo_documento = 'FEE'
         elif partner.vat and not partner.identification_id:

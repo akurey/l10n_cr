@@ -80,7 +80,8 @@ class TestPosEinvoice(AccountTestInvoicingCommon):
             'payment_method_ids': [Command.set(cash.ids)]})
         cls.cash = cash
         cls.card = cls.env['pos.payment.method'].create(
-            {'name': "Tarjeta de prueba", 'journal_id': cls.company_data['default_journal_bank'].id})
+            {'name': "Tarjeta de prueba", 'journal_id': cls.company_data['default_journal_bank'].id,
+             'cr_payment_method_id': cls.env.ref('cr_electronic_invoice.PaymentMethods_2').id})
         cls.on_account = cls.env['pos.payment.method'].create({'name': "A crédito de prueba"})
         cls.config.payment_method_ids |= cls.card | cls.on_account
         # the standard till asks for a customer to invoice: this one gave no identification, so gets a ticket
@@ -173,7 +174,7 @@ class TestPosEinvoice(AccountTestInvoicingCommon):
         self.assertEqual(invoice.state, 'posted')
         self.assertFalse(invoice.number_electronic)
 
-    def _sync(self, quantity=1, partner=False, refunded=None, to_invoice=False):
+    def _sync(self, quantity=1, partner=False, refunded=None, to_invoice=False, method=None):
         """A paid order as the till sends it, at once or when the signal comes back."""
         total = 1000 * quantity
         if not self.config.current_session_id:
@@ -189,7 +190,7 @@ class TestPosEinvoice(AccountTestInvoicingCommon):
             'partner_id': partner and partner.id, 'to_invoice': to_invoice, 'date_order': fields.Datetime.now(),
             'amount_total': total, 'amount_paid': total, 'amount_return': 0,
             'amount_tax': total - line['price_subtotal'], 'lines': [Command.create(line)],
-            'payment_ids': [Command.create({'amount': total, 'payment_method_id': self.cash.id})]}
+            'payment_ids': [Command.create({'amount': total, 'payment_method_id': (method or self.cash).id})]}
         with patch.object(api_facturae, 'get_token_hacienda',
                           side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
             self.env['pos.order'].sync_from_ui([data])
@@ -417,3 +418,86 @@ class TestPosEinvoice(AccountTestInvoicingCommon):
         self.assertEqual(invoice.state, 'posted')
         self.assertFalse(invoice.number_electronic)
         self.assertIn('sequence', self._notes(invoice))
+
+    def test_an_asked_invoice_that_cannot_be_made_does_not_lose_the_sale(self):
+        self.customer.vat = '12345'
+        order = self._sync(partner=self.customer, to_invoice=True)
+        self.assertEqual(order.state, 'paid')
+        self.assertFalse(order.account_move)
+        self.assertTrue(order.to_invoice)
+        self.assertTrue(order.cr_ticket_error)
+        self.assertTrue(order.picking_ids or order.session_id.update_stock_at_closing)
+
+    def test_left_out_of_hacienda_and_posted_again(self):
+        journal = self.company_data['default_journal_sale']
+        ticket_sequence = journal.TE_sequence_id
+        journal.TE_sequence_id = False
+        invoice = self._sell().account_move
+        self.assertEqual(invoice.tipo_documento, 'disabled')
+        journal.TE_sequence_id = ticket_sequence
+        invoice.button_draft()
+        with patch.object(api_facturae, 'get_token_hacienda',
+                          side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
+            invoice.action_post()
+        self.assertEqual(invoice.state, 'posted')
+        self.assertEqual(invoice.tipo_documento, 'TE')
+        self.assertEqual(len(invoice.number_electronic), 50)
+
+    def test_a_ticket_left_out_and_posted_again_stays_a_ticket(self):
+        journal = self.company_data['default_journal_sale']
+        ticket_sequence = journal.TE_sequence_id
+        journal.TE_sequence_id = False
+        invoice = self._sync(partner=self.customer).account_move
+        self.assertEqual(invoice.tipo_documento, 'disabled')
+        journal.TE_sequence_id = ticket_sequence
+        invoice.button_draft()
+        with patch.object(api_facturae, 'get_token_hacienda',
+                          side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
+            invoice.action_post()
+        self.assertEqual(invoice.tipo_documento, 'TE')
+
+    def test_sale_on_account_is_a_credit_sale(self):
+        self.assertFalse(self.customer.property_payment_term_id)
+        invoice = self._sell(partner=self.customer, payments=[(self.on_account, 1000)]).account_move
+        self.assertEqual(invoice.invoice_payment_term_id,
+                         self.env.ref('cr_pos_einvoice.payment_term_on_account'))
+        xml = self._signed_xml(invoice, 'FacturaElectronica_V4.4.xsd')
+        self.assertEqual(self._text(xml, 'CondicionVenta'), '02')
+        self.assertEqual(self._text(xml, 'PlazoCredito'), '30')
+
+    def test_sale_on_account_keeps_the_credit_term_of_the_customer(self):
+        term = self.env.ref('cr_pos_einvoice.payment_term_on_account').copy({'name': "Crédito de prueba"})
+        term.line_ids.nb_days = 15
+        self.customer.property_payment_term_id = term
+        invoice = self._sell(partner=self.customer, payments=[(self.on_account, 1000)]).account_move
+        self.assertEqual(invoice.invoice_payment_term_id, term)
+
+    def _payment_term(self, days):
+        line = {'value': 'percent', 'value_amount': 100, 'nb_days': days}
+        return self.env['account.payment.term'].create({
+            'name': f"Plazo de prueba {days}", 'line_ids': [Command.clear(), Command.create(line)]})
+
+    def test_sale_on_account_replaces_an_immediate_term_without_sale_condition(self):
+        self.customer.property_payment_term_id = self._payment_term(0)
+        invoice = self._sell(partner=self.customer, payments=[(self.on_account, 1000)]).account_move
+        self.assertEqual(invoice.invoice_payment_term_id,
+                         self.env.ref('cr_pos_einvoice.payment_term_on_account'))
+
+    def test_sale_on_account_does_not_replace_a_term_without_sale_condition(self):
+        term = self._payment_term(60)
+        self.customer.property_payment_term_id = term
+        order = self._sync(partner=self.customer, method=self.on_account)
+        self.assertEqual(order.state, 'paid')
+        self.assertFalse(order.account_move)
+        self.assertIn(term.name, order.cr_ticket_error)
+
+    def test_a_cash_sale_has_no_credit_term(self):
+        invoice = self._sell(partner=self.customer).account_move
+        self.assertFalse(invoice.invoice_payment_term_id)
+
+    def test_means_of_payment_without_a_hacienda_method(self):
+        transfer = self.env.ref('cr_electronic_invoice.PaymentMethods_4')
+        self.card.cr_payment_method_id = False
+        self.assertEqual(self.card._cr_hacienda_payment_method(), transfer)
+        self.assertEqual(self.cash._cr_hacienda_payment_method(),
+                         self.env.ref('cr_electronic_invoice.PaymentMethods_1'))

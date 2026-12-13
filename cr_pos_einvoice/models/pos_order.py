@@ -33,7 +33,11 @@ class PosOrder(models.Model):
 
     def _process_saved_order(self, draft):
         # here and not in the till: a sale made without signal gets its ticket when it is synchronized
-        if draft or not self._cr_needs_ticket():
+        if draft or not self.company_id._cr_pos_issues_electronic_documents():
+            return super()._process_saved_order(draft)
+        # the sale is paid: whatever document it needs, the one the cashier asked for too, must not undo it
+        self = self.with_context(cr_pos_sync=True)
+        if not self._cr_needs_ticket():
             return super()._process_saved_order(draft)
         blocker = self._cr_ticket_blocker()
         if blocker:
@@ -83,17 +87,31 @@ class PosOrder(models.Model):
             original = self.refunded_order_id.account_move
             if vals['move_type'] == 'out_refund' and original.number_electronic and original.payment_methods_id:
                 vals['payment_methods_id'] = original.payment_methods_id.id
+        if vals['move_type'] == 'out_invoice' and self._cr_is_sale_on_account():
+            term = self.env['account.payment.term'].browse(vals.get('invoice_payment_term_id'))
+            # without a term, or with a cash one, the document would say the sale was paid on the spot. A term
+            # that does give time is the customer's: without a sale condition it is left to be completed
+            immediate = all(line.delay_type == 'days_after' and not line.nb_days for line in term.line_ids)
+            if term.sale_conditions_id.code == '01' or (not term.sale_conditions_id and immediate):
+                vals['invoice_payment_term_id'] = self.env.ref('cr_pos_einvoice.payment_term_on_account').id
         # a customer chosen without asking for an invoice gets a ticket too; a return stays a credit note
         if self.env.context.get('cr_pos_ticket') and vals['move_type'] == 'out_invoice':
             vals['tipo_documento'] = 'TE'
         return vals
+
+    def _cr_is_sale_on_account(self):
+        """Whether part of the sale stays on the customer's account."""
+        if not self.company_id._cr_pos_issues_electronic_documents():
+            return False
+        on_account = self.payment_ids.filtered(lambda p: p.payment_method_id.type == 'pay_later')
+        return self.currency_id.compare_amounts(sum(on_account.mapped('amount')), 0) > 0
 
     def _generate_pos_order_invoice(self):
         # the customer gets the email when Hacienda accepts the document, with its XML: not the bare PDF now
         order = self
         if self.company_id._cr_pos_issues_electronic_documents():
             order = self.with_context(generate_pdf=False)
-        if not self.env.context.get('cr_pos_ticket'):
+        if not self.env.context.get('cr_pos_sync'):
             move = super(PosOrder, order)._generate_pos_order_invoice()
         else:
             # the sale is paid and the customer has left: a document that cannot be made does not hold it in the

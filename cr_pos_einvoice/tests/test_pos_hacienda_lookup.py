@@ -1,3 +1,4 @@
+from unittest import SkipTest
 from unittest.mock import patch
 
 from odoo.addons.cr_electronic_invoice.models import api_facturae
@@ -15,6 +16,8 @@ class TestPosHaciendaLookup(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        if 'number_electronic' in cls.env['pos.order']._fields:
+            raise SkipTest("cr_electronic_invoice_pos numbers the sales of the point of sale")
         cls.env.company.write({'country_id': cls.env.ref('base.cr').id, 'frm_ws_ambiente': 'api-stag'})
         cls.cashier = new_test_user(cls.env, 'cr_pos_cashier',
                                     groups='base.group_user,point_of_sale.group_pos_user,base.group_partner_manager')

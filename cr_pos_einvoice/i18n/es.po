@@ -11,8 +11,8 @@ msgstr "Medio de pago para Hacienda"
 
 #. module: cr_pos_einvoice
 #: model:ir.model.fields,help:cr_pos_einvoice.field_pos_payment_method__cr_payment_method_id
-msgid "How electronic documents report this payment. Left empty: cash for a cash journal, card otherwise."
-msgstr "Cómo reportan este pago los comprobantes electrónicos. Vacío: efectivo si el diario es de efectivo, tarjeta en los demás."
+msgid "How electronic documents report this payment. Left empty: cash for a cash journal, card for a payment terminal, bank transfer otherwise."
+msgstr "Cómo reportan este pago los comprobantes electrónicos. Vacío: efectivo si el diario es de efectivo, tarjeta si usa datáfono integrado, transferencia en los demás."
 
 #. module: cr_pos_einvoice
 #: model:ir.model.fields,field_description:cr_pos_einvoice.field_pos_order__cr_auto_ticket
@@ -88,3 +88,8 @@ msgstr "%(customer)s tiene identificación sin tipo: se emitió un tiquete elect
 #: code:addons/cr_pos_einvoice/models/account_move.py:0
 msgid "This note is not linked to the sale it returns, so it is not sent to Hacienda: if that sale has an electronic document, issue the credit note from its invoice."
 msgstr "Esta nota no está ligada a la venta que devuelve, por lo que no se envía a Hacienda: si esa venta tiene comprobante electrónico, emití la nota de crédito desde su factura."
+
+#. module: cr_pos_einvoice
+#: model:account.payment.term,name:cr_pos_einvoice.payment_term_on_account
+msgid "30 days (point of sale on account)"
+msgstr "30 días (venta a cuenta en el punto de venta)"
