@@ -33,10 +33,6 @@ class TestPosHaciendaLookup(TransactionCase):
             form.vat = number
         return form, lookup
 
-    def test_the_till_opens_the_customer_with_the_lookup(self):
-        action = self.env.ref('point_of_sale.res_partner_action_edit_pos')
-        self.assertIn('cr_pos_lookup', action.context)
-
     def test_name_type_and_activity_come_from_hacienda(self):
         form, _lookup = self._type_number('3-101-000098', ANSWER)
         partner = form.save()

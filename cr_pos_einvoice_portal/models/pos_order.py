@@ -65,6 +65,8 @@ class PosOrder(models.Model):
                 **order._prepare_invoice_vals(),
                 'tipo_documento': 'FE',
                 'invoice_date': fields.Date.context_today(order),
+                # issued now, with internet, also for a sale charged without signal
+                'cr_offline_sale_datetime': False,
                 # the rate of the ticket, so both documents declare the same amount in local currency
                 'invoice_currency_rate': ticket.invoice_currency_rate,
             })

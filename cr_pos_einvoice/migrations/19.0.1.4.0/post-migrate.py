@@ -5,7 +5,10 @@ OLD_NAMES = ('30 days (point of sale on account)', '30 días (venta a cuenta en 
 
 def migrate(cr, version):
     """The default term of a sale on account goes from 30 to 8 days. It is noupdate data: only a term still as it
-    was shipped is changed."""
+    was shipped is changed.
+
+    Needed only by databases that installed the module before 19.0.1.4.0: a new installation gets the term of 8 days
+    from its data."""
     env = api.Environment(cr, SUPERUSER_ID, {})
     term = env.ref('cr_pos_einvoice.payment_term_on_account', raise_if_not_found=False)
     if not term or term.with_context(lang='en_US').name != OLD_NAMES[0]:

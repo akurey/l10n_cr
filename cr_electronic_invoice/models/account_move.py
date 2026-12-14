@@ -1392,11 +1392,12 @@ class AccountInvoiceElectronic(models.Model):
                                                         inv.fname_xml_comprobante]])
 
                         sequence = inv.company_id.FEC_sequence_id.next_by_id()
-                        response_json = api_facturae.get_clave_hacienda(self,
+                        response_json = api_facturae.get_clave_hacienda(inv,
                                                                         inv.tipo_documento,
                                                                         sequence,
                                                                         inv.journal_id.sucursal,
-                                                                        inv.journal_id.terminal)
+                                                                        inv.journal_id.terminal,
+                                                                        inv._cr_einvoice_situation())
 
                         inv.number_electronic = response_json.get('clave')
                         inv.sequence = response_json.get('consecutivo')

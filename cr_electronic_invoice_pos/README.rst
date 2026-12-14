@@ -40,6 +40,12 @@ Más información en: https://www.hacienda.go.cr/ATV/ComprobanteElectronico/frmA
 Changelog
 =========
 
+19.0.1.0.4
+~~~~~~~~~~
+
+* The invoice of a sale whose order is the electronic document takes no key of its own when it is reset to draft
+  and confirmed again: Hacienda would get the sale twice.
+
 19.0.1.0.3
 ~~~~~~~~~~
 

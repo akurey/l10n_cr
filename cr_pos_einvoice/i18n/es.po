@@ -147,3 +147,17 @@ msgstr "La referencia %s está en dos pagos de esta venta."
 #: code:addons/cr_pos_einvoice/models/pos_payment.py:0
 msgid "%s Check both payments in the bank."
 msgstr "%s Revisá los dos pagos en el banco."
+
+#. module: cr_pos_einvoice
+#: model:ir.model.fields,field_description:cr_pos_einvoice.field_pos_order__cr_offline_sale
+msgid "Sold without internet"
+msgstr "Vendido sin internet"
+
+#. module: cr_pos_einvoice
+#: model:ir.model.fields,help:cr_pos_einvoice.field_pos_order__cr_offline_sale
+msgid ""
+"The sale was charged without signal: its document takes the date and time of "
+"the sale and the situation \"without internet\"."
+msgstr ""
+"La venta se cobró sin señal: su comprobante lleva la fecha y hora de la venta "
+"y la situación «sin internet»."

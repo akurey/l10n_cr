@@ -1,6 +1,6 @@
 {
     'name': 'Costa Rica Point of Sale Invoice Request',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.0.1',
     'summary': 'The link on the receipt turns an electronic ticket into an electronic invoice',
     'category': 'Accounting/Localizations/Point of Sale',
     'author': 'Akurey',

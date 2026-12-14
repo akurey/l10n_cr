@@ -84,6 +84,16 @@ class TestTicketInvoice(TicketInvoiceCommon):
             issued = xml.xpath('//*[local-name()="FechaEmision"]')[0].text
             self.assertEqual(issued[:10], fields.Date.to_string(today))
 
+    def test_invoice_of_a_sale_charged_without_signal(self):
+        """The invoice asked for later is issued with internet and dated when it is issued."""
+        order = self._ticket()
+        order.cr_offline_sale = True
+
+        invoice = order._cr_invoice_ticket(self.customer)
+
+        self.assertFalse(invoice.cr_offline_sale_datetime)
+        self.assertEqual(invoice.number_electronic[41], '1')
+
     def test_another_total_changes_nothing(self):
         order = self._ticket()
         ticket = order.account_move

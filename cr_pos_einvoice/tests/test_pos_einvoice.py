@@ -73,7 +73,7 @@ class TestPosEinvoice(PosEinvoiceCommon):
         self.assertFalse(invoice.number_electronic)
 
     def _sync(self, quantity=1, partner=False, refunded=None, to_invoice=False, method=None, reference=False,
-              user=None):
+              user=None, uid=None, date_order=None, orders=None):
         """A paid order as the till sends it, at once or when the signal comes back."""
         total = 1000 * quantity
         if not self.config.current_session_id:
@@ -83,18 +83,44 @@ class TestPosEinvoice(PosEinvoiceCommon):
                 'price_subtotal': self.company_data['company'].currency_id.round(total / 1.13)}
         if refunded:
             line['refunded_orderline_id'] = refunded.lines.id
-        uid = str(uuid4())
+        uid = uid or str(uuid4())
         data = {
             'uuid': uid, 'name': uid, 'session_id': self.config.current_session_id.id, 'state': 'paid',
-            'partner_id': partner and partner.id, 'to_invoice': to_invoice, 'date_order': fields.Datetime.now(),
+            'partner_id': partner and partner.id, 'to_invoice': to_invoice, 'date_order': date_order or fields.Datetime.now(),
             'amount_total': total, 'amount_paid': total, 'amount_return': 0,
             'amount_tax': total - line['price_subtotal'], 'lines': [Command.create(line)],
             'payment_ids': [Command.create({'amount': total, 'payment_method_id': (method or self.cash).id,
                                             'payment_ref_no': reference})]}
         with patch.object(api_facturae, 'get_token_hacienda',
                           side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
-            self.env['pos.order'].with_user(user or self.env.user).sync_from_ui([data])
+            till = self.env['pos.order'] if orders is None else orders
+            till.with_user(user or self.env.user).sync_from_ui([data])
         return self.env['pos.order'].search([('uuid', '=', uid)])
+
+    def _sync_late(self, no_signal):
+        """A sale charged two days ago on a phone that sends it now."""
+        charged = fields.Datetime.subtract(fields.Datetime.now(), days=2)
+        uid = str(uuid4())
+        till = self.env['pos.order'].with_context(
+            cr_phone_now=fields.Datetime.to_string(fields.Datetime.now()), cr_no_signal=[uid] if no_signal else [])
+        return charged, self._sync(uid=uid, date_order=fields.Datetime.to_string(charged), orders=till)
+
+    def test_a_sale_charged_without_signal_is_dated_when_it_was_charged(self):
+        charged, order = self._sync_late(no_signal=True)
+        self.assertTrue(order.cr_offline_sale)
+        self.assertAlmostEqual((order.date_order - charged).total_seconds(), 0, delta=60)
+        invoice = order.account_move
+        self.assertEqual(invoice.cr_offline_sale_datetime, order.date_order)
+        self.assertEqual(invoice.invoice_date,
+                         fields.Datetime.context_timestamp(order.with_context(tz='America/Costa_Rica'),
+                                                           order.date_order).date())
+        self.assertEqual(invoice.number_electronic[41], '3', "situation: without internet")
+
+    def test_a_late_sale_that_had_signal_stays_a_normal_one(self):
+        _charged, order = self._sync_late(no_signal=False)
+        self.assertFalse(order.cr_offline_sale)
+        self.assertFalse(order.account_move.cr_offline_sale_datetime)
+        self.assertEqual(order.account_move.number_electronic[41], '1')
 
     def _sinpe(self, name="SINPE de prueba"):
         method = self.env['pos.payment.method'].create(

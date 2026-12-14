@@ -1,10 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- the till creates and edits customers with this action -->
-    <record id="point_of_sale.res_partner_action_edit_pos" model="ir.actions.act_window">
-        <field name="context">{'cr_pos_lookup': True}</field>
-    </record>
-
     <record id="view_partner_form" model="ir.ui.view">
         <field name="name">res.partner.form.cr.pos.einvoice</field>
         <field name="model">res.partner</field>

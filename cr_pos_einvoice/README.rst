@@ -33,7 +33,8 @@ A sale of the point of sale has its document, so the cashier only marks *Invoice
 
 An export customer gets an export invoice, marked or not.
 
-A sale made without signal gets its document when it is synchronized. The return of a sale that has a document is a
+A sale made without signal gets its document when it is synchronized, with the date and time of the sale and the
+situation "without internet" in its key. A sale that reaches the server late but had signal is a normal one. The return of a sale that has a document is a
 credit note referring to it, marked or not.
 
 An invoice is asked for before the sale is validated: a sale that already has its ticket keeps it.

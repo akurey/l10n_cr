@@ -1,3 +1,7 @@
+from datetime import timedelta
+
+import pytz
+
 from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
 
@@ -8,10 +12,40 @@ class PosOrder(models.Model):
     # marked to invoice by the module, not by the cashier
     cr_auto_ticket = fields.Boolean(readonly=True, copy=False)
     cr_ticket_error = fields.Text("Missing electronic document", readonly=True, copy=False)
+    cr_offline_sale = fields.Boolean(
+        "Sold without internet", readonly=True, copy=False,
+        help="The sale was charged without signal: its document takes the date and time of the sale and the "
+             "situation \"without internet\".")
 
     @api.model
     def sync_from_ui(self, orders):
         return super(PosOrder, self.with_context(cr_from_till=True)).sync_from_ui(orders)
+
+    @api.model
+    def _cr_offline_age(self, order, existing_order):
+        """How long ago the till charged a sale that found no signal, or None for any other. The till names those sales
+        and gives its own clock: a sale that is just late is not one of them, and a phone set to another time counts
+        the same."""
+        phone_now = self.env.context.get('cr_phone_now')
+        if (order.get('uuid') not in (self.env.context.get('cr_no_signal') or ()) or not phone_now
+                or not order.get('date_order') or order.get('state') == 'draft'
+                or (existing_order and existing_order.state != 'draft')
+                or not self.env['pos.session'].browse(order.get('session_id')).company_id
+                    ._cr_pos_issues_electronic_documents()):
+            return None
+        age = fields.Datetime.to_datetime(phone_now) - fields.Datetime.to_datetime(order['date_order'])
+        return max(age, timedelta(0))
+
+    @api.model
+    def _process_order(self, order, existing_order):
+        order.pop('cr_offline_sale', None)  # only the server says it
+        age = self._cr_offline_age(order, existing_order)
+        if age is not None:
+            order['date_order'] = fields.Datetime.to_string(fields.Datetime.now() - age)
+            order['cr_offline_sale'] = True
+            # the point of sale stamps the server's time on the order on screen: this one was charged before
+            self = self.with_context(current_order_uuid=False)
+        return super()._process_order(order, existing_order)
 
     def _cr_needs_ticket(self):
         """Every sale of a company that issues electronic documents has one, also when the cashier asked for no
@@ -99,6 +133,9 @@ class PosOrder(models.Model):
             immediate = all(line.delay_type == 'days_after' and not line.nb_days for line in term.line_ids)
             if term.sale_conditions_id.code == '01' or (not term.sale_conditions_id and immediate):
                 vals['invoice_payment_term_id'] = self.env.ref('cr_pos_einvoice.payment_term_on_account').id
+        if self.cr_offline_sale and self.company_id._cr_pos_issues_electronic_documents():
+            sale_time = pytz.utc.localize(self.date_order).astimezone(pytz.timezone('America/Costa_Rica'))
+            vals.update(invoice_date=sale_time.date(), cr_offline_sale_datetime=self.date_order)
         # a customer chosen without asking for an invoice gets a ticket too; a return stays a credit note
         if self.env.context.get('cr_pos_ticket') and vals['move_type'] == 'out_invoice':
             vals['tipo_documento'] = 'TE'
