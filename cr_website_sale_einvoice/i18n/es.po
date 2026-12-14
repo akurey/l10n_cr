@@ -320,3 +320,37 @@ msgstr "Datos para la factura electrónica"
 #: model_terms:ir.ui.view,arch_db:cr_website_sale_einvoice.einvoice_form
 msgid "· activity"
 msgstr "· actividad"
+
+#. module: cr_website_sale_einvoice
+#: model:ir.model.fields,field_description:cr_website_sale_einvoice.field_res_company__cr_einvoice_default_taxpayers
+#: model:ir.model.fields,field_description:cr_website_sale_einvoice.field_res_config_settings__cr_einvoice_default_taxpayers
+msgid "Electronic Invoice by Default for Taxpayers"
+msgstr "Factura electrónica por defecto a contribuyentes"
+
+#. module: cr_website_sale_einvoice
+#: model:ir.model.fields,help:cr_website_sale_einvoice.field_res_company__cr_einvoice_default_taxpayers
+#: model:ir.model.fields,help:cr_website_sale_einvoice.field_res_config_settings__cr_einvoice_default_taxpayers
+msgid "Orders of a customer registered with an economic activity ask for an electronic invoice (FE) until they choose otherwise. Off: every order gets an electronic ticket (TE) unless an invoice is asked for."
+msgstr "Las órdenes de un cliente inscrito con actividad económica piden factura electrónica (FE) hasta que elija otra cosa. Desactivado: toda orden lleva tiquete electrónico (TE), salvo que se pida factura."
+
+#. module: cr_website_sale_einvoice
+#: model:ir.model.fields,field_description:cr_website_sale_einvoice.field_res_company__cr_einvoice_backend_orders
+#: model:ir.model.fields,field_description:cr_website_sale_einvoice.field_res_config_settings__cr_einvoice_backend_orders
+msgid "Ticket or Invoice on Orders Entered by Sales"
+msgstr "Tiquete o factura en órdenes ingresadas por ventas"
+
+#. module: cr_website_sale_einvoice
+#: model:ir.model.fields,help:cr_website_sale_einvoice.field_res_company__cr_einvoice_backend_orders
+#: model:ir.model.fields,help:cr_website_sale_einvoice.field_res_config_settings__cr_einvoice_backend_orders
+msgid "Orders entered in the backend are invoiced as website orders are: FE if the order asks for it and the billing data is complete, otherwise TE. Off: the invoice keeps the accounting module's own choice. Export customers are not affected."
+msgstr "Las órdenes ingresadas en el sistema se facturan como las del sitio web: FE si la orden la pide y los datos de facturación están completos; si no, TE. Desactivado: la factura conserva la elección del módulo contable. No afecta a clientes de exportación."
+
+#. module: cr_website_sale_einvoice
+#: model_terms:ir.ui.view,arch_db:cr_website_sale_einvoice.res_config_settings_view_form
+msgid "Taxpayers get an electronic invoice unless they choose a ticket."
+msgstr "Los contribuyentes reciben factura electrónica salvo que elijan tiquete."
+
+#. module: cr_website_sale_einvoice
+#: model_terms:ir.ui.view,arch_db:cr_website_sale_einvoice.res_config_settings_view_form
+msgid "Orders entered by sales are invoiced with a ticket or an invoice, as website orders."
+msgstr "Las órdenes ingresadas por ventas se facturan con tiquete o factura, como las del sitio web."
