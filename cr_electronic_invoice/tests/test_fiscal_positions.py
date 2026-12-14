@@ -39,6 +39,38 @@ class TestFiscalPositions(TransactionCase):
         return self.env['account.fiscal.position'].with_context(lang='en_US').search(
             [('company_id', '=', self.company.id), ('name', '=', name)])
 
+    def _new_company(self, name):
+        company = self.env['res.company'].create({'name': name, 'country_id': self.env.ref('base.cr').id})
+        self.env['account.chart.template'].try_loading('cr', company, install_demo=False)
+        return company
+
+    def test_the_positions_are_read_in_spanish_and_in_english(self):
+        self.env['res.lang']._activate_lang('es_CR')
+        company = self._new_company("Empresa en español")
+        positions = self.env['account.fiscal.position'].with_context(lang='en_US')
+        for english, spanish in (('Exempt', 'Exento'), ('Export', 'Exportación')):
+            position = positions.search([('company_id', '=', company.id), ('name', '=', english)])
+            self.assertEqual(len(position), 1, english)
+            self.assertEqual(position.with_context(lang='es_CR').name, spanish)
+
+    def test_english_positions_of_an_existing_database_are_kept(self):
+        """Positions written only in English, their tax under another name: neither repeated nor renamed."""
+        self.env['res.lang']._activate_lang('es_CR')
+        positions = self.env['account.fiscal.position'].with_context(lang='en_US', active_test=False)
+        mine = positions.search([('company_id', '=', self.company.id), ('name', 'in', ('Exempt', 'Export'))])
+        taxes = mine.tax_ids
+        for position in mine:
+            position.update_field_translations('name', {'es_CR': position.name})
+        for tax in taxes:
+            tax.with_context(lang='en_US').name = "%s (before)" % tax.name
+        before = positions.search([('company_id', '=', self.company.id)])
+        names = [(position.name, position.with_context(lang='es_CR').name) for position in before]
+        self.env['account.fiscal.position']._cr_ensure_positions(self.company)
+        self.env['account.chart.template']._post_load_data('cr', self.company, {})
+        after = positions.search([('company_id', '=', self.company.id)])
+        self.assertEqual(after, before)
+        self.assertEqual([(position.name, position.with_context(lang='es_CR').name) for position in after], names)
+
     def _customer(self, **vals):
         return self.env['res.partner'].create({
             'name': "Cliente de prueba", 'vat': '3101000099', 'identification_id': self.juridica.id,
