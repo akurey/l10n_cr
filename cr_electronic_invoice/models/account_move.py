@@ -204,6 +204,10 @@ class AccountInvoiceElectronic(models.Model):
 
     number_electronic = fields.Char(string="Electronic number", copy=False, index=True)
     date_issuance = fields.Char(string="Date of issue", copy=False)
+    cr_offline_sale_datetime = fields.Datetime(
+        string="Sold without internet on", copy=False, readonly=True,
+        help="When the sale was made without a connection to issue the document. Its electronic number is given "
+             "the situation \"without internet\" and its date of issue is the one of the sale.")
     consecutive_number_receiver = fields.Char(string="Consecutive Receiver Number",
                                               copy=False, readonly=True, index=True)
     state_send_invoice = fields.Selection([('aceptado', 'Aceptado'),
@@ -1403,6 +1407,11 @@ class AccountInvoiceElectronic(models.Model):
                     mes = inv.number_electronic[5:7]  # '%02d' % now_cr.month,
                     anno = inv.number_electronic[7:9]  # str(now_cr.year)[2:4],
 
+                    if inv.cr_offline_sale_datetime:
+                        # sold without a connection: the time of the sale, not the time it is sent
+                        now_cr = pytz.utc.localize(inv.cr_offline_sale_datetime).astimezone(
+                            pytz.timezone('America/Costa_Rica'))
+
                     date_cr = now_cr.strftime("20" + anno + "-" + mes + "-" + dia + "T%H:%M:%S-06:00")
 
                     inv.date_issuance = date_cr
@@ -2061,7 +2070,8 @@ class AccountInvoiceElectronic(models.Model):
                 raise UserError(_('The journal has no electronic sequence for %s.', tipo_documento))
             key = api_facturae.get_clave_hacienda(inv, tipo_documento, sequence,
                                                   inv.journal_id.sucursal or inv.company_id.sucursal_MR,
-                                                  inv.journal_id.terminal or inv.company_id.terminal_MR)
+                                                  inv.journal_id.terminal or inv.company_id.terminal_MR,
+                                                  inv._cr_einvoice_situation())
             inv._cr_einvoice_archive_xmls(_('Replaced: Hacienda rejected the document %s. Its XMLs:', old_key))
             vals = {'tipo_documento': tipo_documento, 'number_electronic': key.get('clave'),
                     'sequence': key.get('consecutivo'), 'name': key.get('consecutivo'),
@@ -2284,7 +2294,8 @@ class AccountInvoiceElectronic(models.Model):
                                                                 inv.tipo_documento,
                                                                 sequence,
                                                                 sucursal_id,
-                                                                terminal_id)
+                                                                terminal_id,
+                                                                inv._cr_einvoice_situation())
                 if response_json:
                     inv.number_electronic = response_json.get('clave')
                     inv.sequence = response_json.get('consecutivo')
@@ -2294,6 +2305,11 @@ class AccountInvoiceElectronic(models.Model):
             inv.state_tributacion = False
         # e.g. core's "auto-post similar bills?" suggestion, shown after posting
         return result
+
+    def _cr_einvoice_situation(self):
+        """Situation of the document for its electronic number (a key of SituacionComprobante)."""
+        self.ensure_one()
+        return 'sininternet' if self.cr_offline_sale_datetime else 'normal'
 
     def _cr_corrects_a_ticket(self):
         """Whether this note corrects a ticket through other notes: a debit note that cancels the credit note of a

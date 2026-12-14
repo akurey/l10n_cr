@@ -584,6 +584,20 @@ msgid "Date Resolution"
 msgstr "Resolución de fecha"
 
 #. module: cr_electronic_invoice
+#: model:ir.model.fields,field_description:cr_electronic_invoice.field_account_bank_statement_line__cr_offline_sale_datetime
+#: model:ir.model.fields,field_description:cr_electronic_invoice.field_account_move__cr_offline_sale_datetime
+#: model:ir.model.fields,field_description:cr_electronic_invoice.field_account_payment__cr_offline_sale_datetime
+msgid "Sold without internet on"
+msgstr "Vendido sin internet el"
+
+#. module: cr_electronic_invoice
+#: model:ir.model.fields,help:cr_electronic_invoice.field_account_bank_statement_line__cr_offline_sale_datetime
+#: model:ir.model.fields,help:cr_electronic_invoice.field_account_move__cr_offline_sale_datetime
+#: model:ir.model.fields,help:cr_electronic_invoice.field_account_payment__cr_offline_sale_datetime
+msgid "When the sale was made without a connection to issue the document. Its electronic number is given the situation \"without internet\" and its date of issue is the one of the sale."
+msgstr "Cuándo se hizo la venta sin conexión para emitir el comprobante. Su clave lleva la situación \"sin internet\" y su fecha de emisión es la de la venta."
+
+#. module: cr_electronic_invoice
 #: model:ir.model.fields,field_description:cr_electronic_invoice.field_account_bank_statement_line__date_issuance
 #: model:ir.model.fields,field_description:cr_electronic_invoice.field_account_move__date_issuance
 #: model:ir.model.fields,field_description:cr_electronic_invoice.field_account_payment__date_issuance
