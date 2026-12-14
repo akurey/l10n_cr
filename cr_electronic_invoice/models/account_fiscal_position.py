@@ -31,11 +31,11 @@ class AccountFiscalPosition(models.Model):
                 continue
             env['account.fiscal.position']._cr_ensure_zero_position(
                 company, ivas, ('Exempt', 'Exento'), ('IVA exempt', 'IVA Exento'),
-                {'tax_code': '00', 'iva_tax_code': 'N/A'}, 'cr_electronic_invoice.tax_group_Exento',
+                {'tax_code': '00', 'iva_tax_code': 'N/A'}, ('cr_electronic_invoice.tax_group_Exento', 'Exento'),
                 other_names=('Exenta',), maps=lambda tax: tax.tax_code == '00')
             env['account.fiscal.position']._cr_ensure_zero_position(
                 company, ivas, ('Export', 'Exportación'), ('IVA 0% (export)', 'IVA 0% (exportación)'),
-                {'tax_code': '01', 'iva_tax_code': '01'}, 'cr_electronic_invoice.tax_group_IVA0',
+                {'tax_code': '01', 'iva_tax_code': '01'}, ('cr_electronic_invoice.tax_group_IVA0', 'IVA 0%'),
                 other_names=('Exportaciones',),
                 maps=lambda tax: not tax.amount and tax.iva_tax_code == '01' and not tax.has_exoneration)
             env['account.fiscal.position']._cr_ensure_exoneration_position(
@@ -53,18 +53,18 @@ class AccountFiscalPosition(models.Model):
         if langs:
             records.update_field_translations(field, {lang: spanish for lang in langs})
 
-    def _cr_tax_group_of(self, company, xmlid):
-        """The module's tax group for this company: the groups of its data belong to one company only, the others
-        get their own of the same name (else their 0 %% tax would be totalled with the VAT it replaces)."""
+    def _cr_tax_group_of(self, company, xmlid, name):
+        """The module's tax group for this company, else one of its own with the same name: the groups of the
+        module's data belong to one company only and loading a chart of accounts removes them. Without it the 0 %%
+        tax would be totalled with the VAT it replaces."""
         group = self.env.ref(xmlid, raise_if_not_found=False)
-        if not group or group.company_id == company:
+        if group and group.company_id == company:
             return group
         groups = self.env['account.tax.group']
-        return groups.search([('company_id', '=', company.id), ('name', '=', group.name)], limit=1) or groups.create({
-            'name': group.name, 'sequence': group.sequence, 'country_id': group.country_id.id,
-            'company_id': company.id})
+        return groups.search([('company_id', '=', company.id), ('name', '=', name)], limit=1) or groups.create({
+            'name': name, 'sequence': 0, 'country_id': self.env.ref('base.cr').id, 'company_id': company.id})
 
-    def _cr_ensure_zero_position(self, company, ivas, names, tax_names, codes, group_xmlid, other_names, maps):
+    def _cr_ensure_zero_position(self, company, ivas, names, tax_names, codes, group_ref, other_names, maps):
         """The position that replaces every VAT of `ivas` by one tax at 0 % with the codes of its case."""
         existing = self.search([('company_id', '=', company.id)]).filtered(
             lambda position: any(tax.type_tax_use == 'sale' and maps(tax) for tax in position.tax_ids))
@@ -87,11 +87,11 @@ class AccountFiscalPosition(models.Model):
         if tax:
             tax.write({'active': True, **links})
             return
-        group = self._cr_tax_group_of(company, group_xmlid)
+        group = self._cr_tax_group_of(company, *group_ref)
         tax = ivas[0].copy({
             'name': tax_names[0], 'amount': 0.0, 'invoice_label': False, 'description': False,
             'iva_tax_desc': tax_names[1], 'has_exoneration': False, 'percentage_exoneration': 0.0, 'tax_root': False,
-            **codes, **({'tax_group_id': group.id} if group else {}),
+            **codes, 'tax_group_id': group.id,
             'fiscal_position_ids': [Command.set(position.ids)], 'original_tax_ids': [Command.set(ivas.ids)],
         })
         self._cr_translate(tax, 'name', tax_names[1])

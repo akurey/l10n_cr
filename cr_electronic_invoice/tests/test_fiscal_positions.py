@@ -88,6 +88,19 @@ class TestFiscalPositions(TransactionCase):
         self.assertEqual(export.tax_group_id.company_id, other)
         self.assertNotEqual(export.tax_group_id, group)
 
+    def test_the_tax_groups_are_the_company_own_without_the_module_ones(self):
+        """Loading a chart of accounts removes the groups of the module's data."""
+        self.env['ir.model.data'].search([
+            ('module', '=', 'cr_electronic_invoice'), ('name', 'in', ('tax_group_Exento', 'tax_group_IVA0'))]).unlink()
+        other = self.env['res.company'].create(
+            {'name': "Empresa sin grupos del módulo", 'country_id': self.env.ref('base.cr').id})
+        self.env['account.chart.template'].try_loading('cr', other, install_demo=False)
+        positions = self.env['account.fiscal.position'].with_context(lang='en_US')
+        for position, group in (('Exempt', 'Exento'), ('Export', 'IVA 0%')):
+            taxes = positions.search([('company_id', '=', other.id), ('name', '=', position)]).tax_ids
+            found = taxes.tax_group_id.with_context(lang='en_US')
+            self.assertEqual((found.name, found.company_id), (group, other), position)
+
     def test_a_vat_without_codes_gets_them_before_the_positions(self):
         other = self.env['res.company'].create(
             {'name': "Empresa sin códigos", 'country_id': self.env.ref('base.cr').id})
