@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_view_form" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.cr.einvoice</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="website_sale.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <block id="website_payment_block" position="inside">
+                <setting id="cr_einvoice_default_taxpayers_setting" company_dependent="1"
+                         help="Taxpayers get an electronic invoice unless they choose a ticket.">
+                    <field name="cr_einvoice_default_taxpayers"/>
+                </setting>
+                <setting id="cr_einvoice_backend_orders_setting" company_dependent="1"
+                         help="Orders entered by sales are invoiced with a ticket or an invoice, as website orders.">
+                    <field name="cr_einvoice_backend_orders"/>
+                </setting>
+            </block>
+        </field>
+    </record>
+</odoo>
