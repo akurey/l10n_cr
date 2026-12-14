@@ -185,10 +185,12 @@ class PosOrder(models.Model):
         return company.country_id.code == 'CR' and company.frm_ws_ambiente not in (False, 'disabled')
 
     def action_pos_order_paid(self):
-        without_key = self.env['pos.order']
+        without_key = returns = self.env['pos.order']
         for order in self:
             config = order.session_id.config_id
-            if not order._cr_issues_electronic_documents():
+            if order._cr_issues_electronic_documents() and order._cr_refer_return_to_sale():
+                returns |= order
+            elif not order._cr_issues_electronic_documents():
                 if order.number_electronic == '/':
                     order.number_electronic = False  # the placeholder of create(): it must stay unique
             elif order.pos_order_id:
@@ -210,6 +212,11 @@ class PosOrder(models.Model):
         # paid (a consecutive taken before the payment is validated would leave a gap when that fails). The
         # sequences of a new till are created now (with a clear error when the company has no identification)
         # instead of leaving a paid order with no key that never reaches Hacienda.
+        for order in returns.filtered(lambda o: o.state in ('paid', 'done')):
+            config = order.session_id.config_id
+            config.sudo().create_sequences()
+            order.number_electronic = config.NC_sequence_id.next_by_id()
+            order.sequence = order.number_electronic[21:41]
         for order in without_key.filtered(lambda o: o.state in ('paid', 'done')):
             config = order.session_id.config_id
             config.sudo().create_sequences()
@@ -219,6 +226,31 @@ class PosOrder(models.Model):
             order.number_electronic = sequence.next_by_id()
             order.sequence = order.number_electronic[21:41]
         return result
+
+    def _cr_refer_return_to_sale(self):
+        """A return made on the standard till only links the sale through its lines. When that sale has a key, the
+        return is its credit note: 01 «Anula documento de referencia» if it gives the whole sale back, else 06
+        «Devolución de mercancía». Left alone: a return mixed with a new sale or that gives back several sales (one
+        note cannot say it), a sale Hacienda does not have, and a return whose invoice is itself the electronic
+        credit note. Returns whether the order is now a credit note, which takes its key once paid."""
+        self.ensure_one()
+        sale = self.refunded_order_id
+        if (self.pos_order_id or self.number_electronic or len(sale.number_electronic or '') != 50
+                or sale.state_tributacion in ('rechazado', 'rejected', 'no_aplica')
+                # the point of sale posts its invoices without a key, unless another module makes them electronic
+                or self.to_invoice and sale.account_move.number_electronic
+                or self.currency_id.compare_amounts(self.amount_total, 0) >= 0
+                or any(line.qty > 0 or line.refunded_orderline_id.order_id != sale for line in self.lines)):
+            return False
+        whole = not self.currency_id.compare_amounts(-self.amount_total, sale.amount_total)
+        code = self.reference_code_id or self.env.ref(
+            'cr_electronic_invoice.ReferenceCode_1' if whole else 'cr_electronic_invoice.ReferenceCode_6')
+        vals = {'pos_order_id': sale.id, 'reference_code_id': code.id, 'tipo_documento': 'NC'}
+        # the note of an invoice goes to the customer of that invoice, whoever the till says
+        if sale.number_electronic[29:31] == '01' and sale.partner_id:
+            vals['partner_id'] = sale.partner_id.id
+        self.write(vals)
+        return True
 
     def _prepare_invoice_vals(self):
         return self._cr_refund_reference(super()._prepare_invoice_vals())
@@ -498,6 +530,11 @@ class PosOrder(models.Model):
                             doc.number_electronic)
                         continue
                 else:
+                    if len(doc.pos_order_id.number_electronic or '') != 50:
+                        # one document that cannot be made does not stop the others
+                        doc.state_tributacion = 'error'
+                        doc.message_post(subject=_('Error'), body=_('The sale this note returns has no key.'))
+                        continue
                     if doc.amount_total >= 0:
                         _logger.error(
                             'E-INV CR - Valida Hacienda - skipped Invoice %s', doc_name)
@@ -512,7 +549,10 @@ class PosOrder(models.Model):
 
                     tipo_documento_referencia = doc.pos_order_id.number_electronic[29:31]
                     numero_documento_referencia = doc.pos_order_id.number_electronic
-                    fecha_emision_referencia = doc.pos_order_id.date_issuance
+                    # a sale that has not been sent has no issue date yet: the one of its key
+                    key = numero_documento_referencia
+                    fecha_emision_referencia = doc.pos_order_id.date_issuance or (
+                        f'20{key[7:9]}-{key[5:7]}-{key[3:5]}T00:00:00-06:00')
                     codigo_referencia = doc.reference_code_id.code
                 sale_conditions = '01'  # Contado !!   doc.sale_conditions_id.sequence,
                 currency_rate = 1

@@ -1293,11 +1293,16 @@ def get_economic_activities(company, vat=None, timeout=HACIENDA_LOOKUP_TIMEOUT):
         return {'status': -1, 'text': 'Excepcion %s' % e}
 
     if 200 <= response.status_code <= 299:
-        _logger.debug('FECR - get_economic_activities response: %s', (response.json()))
+        try:
+            answer = response.json()
+        except ValueError:
+            _logger.warning('FECR - get_economic_activities answered something that is not JSON')
+            return {'status': -1, 'text': 'get_economic_activities answered something that is not JSON'}
+        _logger.debug('FECR - get_economic_activities response: %s', answer)
         response_json = {'status': 200,
-                        'activities': response.json().get('actividades'),
-                        'name': response.json().get('nombre'),
-                        'id_type': response.json().get('tipoIdentificacion')}
+                        'activities': answer.get('actividades'),
+                        'name': answer.get('nombre'),
+                        'id_type': answer.get('tipoIdentificacion')}
     # elif 400 <= response.status_code <= 499:
     #    response_json = {'status': 400, 'ind-estado': 'error'}
     else:

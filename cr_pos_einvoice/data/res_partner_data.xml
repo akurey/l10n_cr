@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <!-- who a sale of the till without customer is issued to; without identification it is always a ticket -->
+    <record id="partner_final_consumer" model="res.partner">
+        <field name="name">Consumidor final</field>
+    </record>
+</odoo>

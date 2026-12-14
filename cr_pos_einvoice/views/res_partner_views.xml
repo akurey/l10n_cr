@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- the till creates and edits customers with this action -->
+    <record id="point_of_sale.res_partner_action_edit_pos" model="ir.actions.act_window">
+        <field name="context">{'cr_pos_lookup': True}</field>
+    </record>
+
+    <record id="view_partner_form" model="ir.ui.view">
+        <field name="name">res.partner.form.cr.pos.einvoice</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="cr_electronic_invoice.view_res_partner_inherit"/>
+        <field name="arch" type="xml">
+            <field name="identification_id" position="after">
+                <!-- accounting users already have both fields in this form -->
+                <field name="economic_activities_ids" invisible="1"
+                       groups="!account.group_account_user,!account.group_account_readonly"/>
+                <field name="activity_id" groups="!account.group_account_user,!account.group_account_readonly"
+                       domain="[('id', 'in', economic_activities_ids)]"
+                       options="{'no_create': True, 'no_open': True}" invisible="not context.get('cr_pos_lookup')"/>
+            </field>
+        </field>
+    </record>
+</odoo>
