@@ -11,6 +11,9 @@ class TestPosPaymentReferenceTour(AccountTestInvoicingHttpCommon):
     def _run_tour(self, size):
         self.browser_size = size
         self.env.user.group_ids |= self.env.ref('point_of_sale.group_pos_manager')
+        # the tour finds buttons and dialogs by their source text, and a database may not have English active
+        self.env['res.lang']._activate_lang('en_US')
+        self.env.user.lang = 'en_US'
         self.env['product.product'].create(
             {'name': "Producto con referencia", 'available_in_pos': True, 'list_price': 1000, 'taxes_id': False})
         sinpe = self.env['pos.payment.method'].create(

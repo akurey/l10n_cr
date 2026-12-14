@@ -167,6 +167,8 @@ class TestPosEinvoice(PosEinvoiceCommon):
         self.assertEqual(means, [('02', 400), ('06', 300), ('03', 150), ('99', 150)])
 
     def test_a_sinpe_reference_pays_one_sale(self):
+        # the messages are compared with their source text
+        self.env = self.env(context=dict(self.env.context, lang='en_US'))
         sinpe = self._sinpe()
         self.assertTrue(sinpe.cr_unique_reference)
         self.assertFalse(self.card.cr_unique_reference)
