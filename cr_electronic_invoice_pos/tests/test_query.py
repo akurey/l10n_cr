@@ -111,3 +111,25 @@ class TestQueryCut(CrPosCase):
             self._query(['token de prueba'] * 2, [NOT_LISTED] * 2)
         self.assertEqual(sales.mapped('state_tributacion'), ['error', 'error'])
         self.assertIn(str(MAX_SEND_ATTEMPTS), ''.join(sales[0].message_ids.mapped('body')))
+
+    def test_orders_that_always_fail_do_not_keep_the_others_from_being_asked(self):
+        sales = self.env['pos.order']
+        for _i in range(23):
+            sales += self._sell(1, self.customer)
+        with patch.object(api_facturae, 'get_token_hacienda', return_value='token de prueba'), \
+                patch.object(api_facturae, 'send_xml_fe', return_value=ACCEPTED_FOR_PROCESSING):
+            for _run in range(2):
+                self.env['pos.order']._validahacienda_pos(20)
+        self.assertEqual(set(sales.mapped('state_tributacion')), {'procesando'})
+        # more than the 20 of a run always fail; the ones that would answer come last in the model's order
+        good = self.env['pos.order'].search([('id', 'in', sales.ids)])[-2:]
+        keys = set(good.mapped('number_electronic'))
+
+        def answer(key, *args):
+            if key in keys:
+                return ACCEPTED
+            raise ValueError("respuesta ilegible")
+
+        for _run in range(2):
+            self._query(['token de prueba'] * 20, answer)
+        self.assertEqual(good.mapped('state_tributacion'), ['aceptado', 'aceptado'])
