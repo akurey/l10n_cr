@@ -17,6 +17,68 @@
             </field>
         </field>
     </record>
+    <!-- The price is written with the VAT, in the form of the product and in the extra of a combo option -->
+    <record id="view_product_form_price_with_tax" model="ir.ui.view">
+        <field name="name">product.template.form.price.with.tax</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_form_view"/>
+        <field name="arch" type="xml">
+            <label for="list_price" position="before">
+                <field name="cr_show_price_with_tax" invisible="1"/>
+                <label for="cr_price_with_tax" invisible="not cr_show_price_with_tax"/>
+                <!-- in a div, as the core does with its price: a bare field in the group gets a second label -->
+                <div name="cr_price_with_tax" invisible="not cr_show_price_with_tax">
+                    <field name="cr_price_with_tax" class="oe_inline" widget="monetary"
+                           options="{'currency_field': 'currency_id', 'field_digits': False}"/>
+                </div>
+            </label>
+        </field>
+    </record>
+    <!-- It is the price of the product, shared by its variants: not shown in the form of one of them -->
+    <record id="view_variant_form_price_with_tax" model="ir.ui.view">
+        <field name="name">product.product.form.price.with.tax</field>
+        <field name="model">product.product</field>
+        <field name="inherit_id" ref="product.product_normal_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//label[@for='cr_price_with_tax']" position="attributes">
+                <attribute name="invisible">1</attribute>
+            </xpath>
+            <xpath expr="//div[@name='cr_price_with_tax']" position="attributes">
+                <attribute name="invisible">1</attribute>
+            </xpath>
+        </field>
+    </record>
+    <!-- At the end of the card, not next to its price: another module may replace that node -->
+    <record id="view_product_kanban_price_with_tax" model="ir.ui.view">
+        <field name="name">product.template.kanban.price.with.tax</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_kanban_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//main" position="inside">
+                <field name="cr_show_price_with_tax" invisible="1"/>
+                <div class="d-flex flex-wrap align-items-baseline column-gap-1" invisible="not cr_show_price_with_tax">
+                    <field name="cr_price_with_tax" widget="monetary"
+                           options="{'currency_field': 'currency_id', 'field_digits': False}"/>
+                    <span class="text-muted">VAT included</span>
+                </div>
+            </xpath>
+        </field>
+    </record>
+    <record id="view_product_combo_form_price_with_tax" model="ir.ui.view">
+        <field name="name">product.combo.form.price.with.tax</field>
+        <field name="model">product.combo</field>
+        <field name="inherit_id" ref="product.product_combo_view_form"/>
+        <field name="arch" type="xml">
+            <field name="combo_item_ids" position="before">
+                <field name="cr_show_price_with_tax" invisible="1"/>
+            </field>
+            <xpath expr="//field[@name='combo_item_ids']//field[@name='extra_price']" position="before">
+                <field name="cr_extra_price_incl_tax" widget="monetary"
+                       column_invisible="not parent.cr_show_price_with_tax"/>
+            </xpath>
+        </field>
+    </record>
+
     <record id="cr_electronic_product_category_form_view_inherit" model="ir.ui.view">
         <field name="name">product.category.form.inherit</field>
         <field name="model">product.category</field>

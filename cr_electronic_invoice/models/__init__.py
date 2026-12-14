@@ -22,3 +22,6 @@ from . import qr_generator
 from . import invoice_qr_fields
 from . import issuer_ex
 from . import discount_code
+from . import account_chart_template
+from . import account_fiscal_position
+from . import product_combo
