@@ -788,6 +788,13 @@ msgid "The document could not be sent after %(count)s attempts: %(error)s"
 msgstr "No se pudo enviar el comprobante después de %(count)s intentos: %(error)s"
 
 #. module: cr_electronic_invoice_pos
+#. odoo-python
+#: code:addons/cr_electronic_invoice_pos/models/electronic_invoice.py:0
+#, python-format
+msgid "Hacienda gave no final answer for the document after %(count)s checks."
+msgstr "Hacienda no dio una respuesta final del comprobante después de %(count)s consultas."
+
+#. module: cr_electronic_invoice_pos
 #: code:addons/cr_electronic_invoice_pos/models/electronic_invoice.py:0
 #, python-format
 msgid "URGENT: problem with the electronic document %s"
