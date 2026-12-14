@@ -1,5 +1,8 @@
 import re
+from datetime import timedelta
 from unittest.mock import patch
+
+from freezegun import freeze_time
 
 from odoo import Command, fields
 from odoo.exceptions import UserError
@@ -59,6 +62,36 @@ class TestTicketInvoice(TicketInvoiceCommon):
         xml = self._signed_xml(invoice, 'FacturaElectronica_V4.4.xsd')
         receiver = xml.xpath('//*[local-name()="Receptor"]')[0]
         self.assertEqual(receiver.findtext('{*}Identificacion/{*}Numero'), self.customer.vat)
+
+    def test_dated_in_costa_rica(self):
+        """The public visitor of the link has no time zone: in the evening UTC is already the next day."""
+        order = self._ticket()
+        ticket = order.account_move
+        # 18:33 in Costa Rica
+        now = (fields.Datetime.now() + timedelta(days=1)).replace(hour=0, minute=33)
+        today = now.date() - timedelta(days=1)
+
+        with freeze_time(now):
+            invoice = order.with_context(tz=False)._cr_invoice_ticket(self.customer)
+            note = ticket.reversal_move_ids
+            xmls = [self._signed_xml(note, 'NotaCreditoElectronica_V4.4.xsd'),
+                    self._signed_xml(invoice, 'FacturaElectronica_V4.4.xsd')]
+
+        self.assertEqual((note.invoice_date, note.date, invoice.invoice_date), (today, today, today))
+        transfer = invoice.line_ids.matched_credit_ids.credit_move_id.move_id
+        self.assertEqual(transfer.date, today)
+        for xml in xmls:
+            issued = xml.xpath('//*[local-name()="FechaEmision"]')[0].text
+            self.assertEqual(issued[:10], fields.Date.to_string(today))
+
+    def test_another_total_changes_nothing(self):
+        order = self._ticket()
+        ticket = order.account_move
+        order.lines.price_unit = 900
+        with self.assertRaises(UserError):
+            order._cr_invoice_ticket(self.customer)
+        self.assertEqual(order.account_move, ticket)
+        self.assertFalse(ticket.reversal_move_ids)
 
     def test_customer_of_the_ticket(self):
         """A customer chosen at the till who gave the identification afterwards."""
@@ -164,6 +197,12 @@ class TestTicketInvoice(TicketInvoiceCommon):
         order.account_move.state_tributacion = 'aceptado'
         self.assertFalse(order._cr_ticket_invoice_blocker())
 
+    def test_ticket_that_waiting_does_not_fix(self):
+        order = self._sell()
+        for state in ('error', 'firma_invalida'):
+            order.account_move.state_tributacion = state
+            self.assertIn('Contact us', order._cr_ticket_invoice_blocker(), state)
+
 
 @tagged('post_install', '-at_install', 'post_install_l10n')
 class TestTicketInvoiceLink(TicketInvoiceCommon, HttpCase):
@@ -209,6 +248,9 @@ class TestTicketInvoiceLink(TicketInvoiceCommon, HttpCase):
         self.assertEqual(self.customer.email, 'cliente@example.com')
 
     def _signed_in_submit(self, **values):
+        return self._signed_in_submit_as(self.customer.vat, **values)
+
+    def _signed_in_submit_as(self, vat, **values):
         new_test_user(self.env, login='cliente_portal', groups='base.group_portal',
                       partner_id=self.customer.id, email=self.customer.email)
         self.authenticate('cliente_portal', 'cliente_portal')
@@ -216,10 +258,37 @@ class TestTicketInvoiceLink(TicketInvoiceCommon, HttpCase):
         order._ensure_access_token()
         page = self.url_open('/pos/ticket/validate?access_token=%s' % order.access_token)
         with patch.object(type(self.env['res.partner']), '_cr_hacienda_lookup', return_value=None):
-            self._submit(order, page, vat=self.customer.vat, **values)
+            self._submit(order, page, vat=vat, **values)
         self.env.invalidate_all()
         self.assertEqual(order.account_move.tipo_documento, 'FE')
         return order.account_move.partner_id
+
+    def test_link_stored_receptor_keeps_its_name(self):
+        """Hacienda down: what is typed does not rename a receptor the customer already has."""
+        receptor = self.customer._cr_third_party_receptor(
+            '02', '3101000097', 'enlace@example.com', lookup={'name': "EMPRESA REGISTRADA SA", 'activities': []})
+        self.assertEqual(self._signed_in_submit_as('3101000097', name="Otro nombre", email='enlace@example.com'),
+                         receptor)
+        self.assertEqual(receptor.name, "EMPRESA REGISTRADA SA")
+
+    def test_link_contact_of_a_company(self):
+        company = self.env['res.partner'].create({
+            'name': "Empresa con contacto", 'is_company': True, 'vat': '3101000096', 'email': 'empresa@example.com',
+            'identification_id': self.customer.identification_id.id,
+            'country_id': self.env.ref('base.cr').id})
+        contact = self.env['res.partner'].create({'name': "Contacto", 'parent_id': company.id,
+                                                  'email': 'contacto@example.com'})
+        new_test_user(self.env, login='contacto_portal', groups='base.group_portal', partner_id=contact.id,
+                      email=contact.email)
+        self.authenticate('contacto_portal', 'contacto_portal')
+        order = self._ticket()
+        order._ensure_access_token()
+        page = self.url_open('/pos/ticket/validate?access_token=%s' % order.access_token)
+        self.assertIn('value="empresa@example.com"', page.text)
+        with patch.object(type(self.env['res.partner']), '_cr_hacienda_lookup', return_value=None):
+            self._submit(order, page, vat=company.vat, email='empresa@example.com')
+        self.env.invalidate_all()
+        self.assertEqual(order.account_move.partner_id, company)
 
     def test_link_own_identification(self):
         self.assertEqual(self._signed_in_submit(email='Cliente@example.com'), self.customer)

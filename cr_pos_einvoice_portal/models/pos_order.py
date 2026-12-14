@@ -1,5 +1,11 @@
+import logging
+
 from odoo import fields, models
 from odoo.exceptions import UserError
+
+_logger = logging.getLogger(__name__)
+# the dates of an electronic document are the ones of Costa Rica, whoever asks for it
+CR_TZ = 'America/Costa_Rica'
 
 
 class PosOrder(models.Model):
@@ -27,10 +33,11 @@ class PosOrder(models.Model):
         # what is on the customer's account is still owed by whoever the ticket names
         if any(payment.payment_method_id.type == 'pay_later' for payment in self.payment_ids):
             return contact_us
-        if ticket.state_tributacion != 'aceptado':
-            if ticket.state_tributacion == 'rechazado':
-                return contact_us
+        # without an answer yet; any other state does not change by waiting
+        if ticket.state_tributacion in (False, 'recibido', 'procesando', 'ne'):
             return self.env._("Hacienda has not accepted your ticket yet. Try again in a few minutes.")
+        if ticket.state_tributacion != 'aceptado':
+            return contact_us
         return False
 
     def _cr_invoice_ticket(self, partner):
@@ -39,8 +46,9 @@ class PosOrder(models.Model):
 
         Raises UserError, leaving everything as it was, when either document cannot be made."""
         self.ensure_one()
+        # the public visitor of the link has no time zone, and UTC is already tomorrow in the evening
         order = self.sudo().with_company(self.company_id).with_context(
-            allowed_company_ids=self.company_id.ids, generate_pdf=False)
+            allowed_company_ids=self.company_id.ids, generate_pdf=False, tz=CR_TZ)
         if not self.env['res.company']._with_locked_records(order, allow_raising=False):
             raise UserError(self.env._("This sale is being processed. Try again in a few minutes."))
         if not order._cr_has_electronic_ticket():
@@ -62,6 +70,11 @@ class PosOrder(models.Model):
             })
             invoice.with_context(**order._get_invoice_post_context())._post()
             if invoice.tipo_documento not in ('FE', 'FEE') or not invoice.number_electronic:
+                raise UserError(self.env._("The electronic invoice cannot be issued. Contact us to get it."))
+            # the invoice declares the same sale: a different total would leave money owed by one of the two
+            if invoice.currency_id.compare_amounts(invoice.amount_total, ticket.amount_total):
+                _logger.warning("POS order %s: the invoice totals %s and its ticket %s",
+                                order.id, invoice.amount_total, ticket.amount_total)
                 raise UserError(self.env._("The electronic invoice cannot be issued. Contact us to get it."))
             order._cr_move_payment_to_invoice(note, invoice)
             order.account_move = invoice

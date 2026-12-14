@@ -28,7 +28,8 @@ class CrPosTicketController(PosController):
         values = {
             'identification_type': user_partner.identification_id.code or '01',
             'vat': user_partner.vat or '', 'name': user_partner.name or '',
-            'email': request.env.user.email if user_partner else '',
+            # the customer's address first: a contact of a company keeps the company as receptor
+            'email': (user_partner.email_normalized or request.env.user.email_normalized or '') if user_partner else '',
         }
         error = order._cr_ticket_invoice_blocker()
         lookup = None
@@ -101,6 +102,7 @@ class CrPosTicketController(PosController):
                 'country_id': request.env.ref('base.cr').id, 'lang': request.lang.code,
             })
             partner._cr_set_einvoice_data(id_code, number, lookup=lookup, activity_code=activity_code)
-        if not (lookup or {}).get('name'):
+        # a receptor just made without Hacienda's name has its number for name; a stored one keeps its own
+        if not (lookup or {}).get('name') and partner.name == number:
             partner.name = name
         return partner, lookup
