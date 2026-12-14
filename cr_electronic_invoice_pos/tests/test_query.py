@@ -2,6 +2,7 @@ import base64
 from unittest.mock import patch
 
 from odoo.addons.cr_electronic_invoice.models import api_facturae
+from odoo.addons.cr_electronic_invoice.models.account_move import MAX_SEND_ATTEMPTS
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
@@ -10,6 +11,9 @@ from .common import CrPosCase
 ACCEPTED_FOR_PROCESSING = {'status': 202, 'text': ''}
 ACCEPTED = {'status': 200, 'ind-estado': 'aceptado', 'respuesta-xml': base64.b64encode(b'<r/>').decode()}
 NO_CONNECTION = {'status': -1, 'text': 'sin señal'}
+NOT_LISTED = {'status': 400, 'ind-estado': 'error'}  # what consulta_clave makes of any other 4xx
+NO_STATE = {'status': 200, 'ind-estado': None, 'respuesta-xml': None}
+PROCESSING = {'status': 200, 'ind-estado': 'procesando', 'respuesta-xml': None}
 
 
 @tagged('post_install', '-at_install')
@@ -82,3 +86,28 @@ class TestQueryCut(CrPosCase):
         self.assertTrue(failed, "the cron run fails, so someone can see it")
         self.env.invalidate_all()
         self.assertEqual(sorted(sales.mapped('state_tributacion')), ['aceptado', 'procesando'])
+
+    def _assert_waits_then_accepted(self, answer):
+        sales = self._sent_sales()
+        for _run in range(6):
+            self._query(['token de prueba'] * 2, [answer] * 2)
+        self.assertEqual(sales.mapped('state_tributacion'), ['procesando', 'procesando'])
+        self.assertEqual(sales.mapped('state_email'), [False, False])
+        self._query(['token de prueba'] * 2, [ACCEPTED] * 2)
+        self.assertEqual(sales.mapped('state_tributacion'), ['aceptado', 'aceptado'])
+
+    def test_a_ticket_just_sent_and_not_listed_yet_keeps_waiting(self):
+        self._assert_waits_then_accepted(NOT_LISTED)
+
+    def test_an_answer_without_a_state_keeps_the_ticket_waiting(self):
+        self._assert_waits_then_accepted(NO_STATE)
+
+    def test_a_ticket_hacienda_is_processing_stays_in_the_queue(self):
+        self._assert_waits_then_accepted(PROCESSING)
+
+    def test_a_ticket_never_listed_ends_up_needing_someone(self):
+        sales = self._sent_sales()
+        for _run in range(MAX_SEND_ATTEMPTS + 1):
+            self._query(['token de prueba'] * 2, [NOT_LISTED] * 2)
+        self.assertEqual(sales.mapped('state_tributacion'), ['error', 'error'])
+        self.assertIn(str(MAX_SEND_ATTEMPTS), ''.join(sales[0].message_ids.mapped('body')))

@@ -4,7 +4,11 @@ import psycopg2
 from odoo import models, fields, api, _
 from odoo.exceptions import UserError
 from odoo.addons.cr_electronic_invoice.models import api_facturae
-from odoo.addons.cr_electronic_invoice.models.account_move import MAX_SEND_ATTEMPTS, REFERENCE_DOCUMENT_CODES
+from odoo.addons.cr_electronic_invoice.models.account_move import (
+    EINVOICE_IN_PROCESS_STATES,
+    MAX_SEND_ATTEMPTS,
+    REFERENCE_DOCUMENT_CODES,
+)
 from markupsafe import Markup
 from xml.sax.saxutils import escape
 import datetime
@@ -387,17 +391,17 @@ class PosOrder(models.Model):
             if status == 200:
                 estado_m_h = response_json.get('ind-estado')
             elif status == 400:
-                estado_m_h = response_json.get('ind-estado')
-                _logger.error(
-                    'E-INV CR - Error: %s Documento:%s no encontrado en Hacienda',
-                    estado_m_h, doc.number_electronic)
+                estado_m_h = None  # not listed: a document just sent takes a while to show up
+                _logger.warning('E-INV CR - Documento:%s no encontrado en Hacienda', doc.number_electronic)
             elif status in api_facturae.QUERY_NOT_ANSWERED:
                 return True  # nothing about this order: the others are still checked
             else:
                 _logger.error(
                     'E-INV CR - Error inesperado en Consulta Hacienda - Abortando')
                 return False
-            if estado_m_h == 'aceptado':
+            if not estado_m_h or estado_m_h in EINVOICE_IN_PROCESS_STATES:
+                doc._cr_still_in_process()
+            elif estado_m_h == 'aceptado':
                 doc.state_tributacion = estado_m_h
                 doc.fname_xml_respuesta_tributacion = 'AHC_' + doc.number_electronic + '.xml'
                 doc.xml_respuesta_tributacion = response_json.get('respuesta-xml')
@@ -409,7 +413,7 @@ class PosOrder(models.Model):
                 except Exception:
                     # without state_email the resend cron takes it
                     _logger.exception('E-INV CR - %s was accepted; its mail failed', doc.number_electronic)
-            elif estado_m_h in ('firma_invalida'):
+            elif estado_m_h == 'firma_invalida':
                 if doc.error_count > 10:
                     doc.state_tributacion = estado_m_h
                     doc.fname_xml_respuesta_tributacion = 'AHC_' + doc.number_electronic + '.xml'
@@ -445,6 +449,15 @@ class PosOrder(models.Model):
                 'E-INV CR - POS Order %s - x Number Electronic: %s formato incorrecto',
                 doc.name, doc.number_electronic)
         return True
+
+    def _cr_still_in_process(self):
+        """No final answer yet: keep asking, and after too many times leave it for someone to look at."""
+        self.ensure_one()
+        if self.error_count >= MAX_SEND_ATTEMPTS:
+            self._cr_einvoice_fail(_('Hacienda gave no final answer for the document after %(count)s checks.',
+                                     count=self.error_count))
+        else:
+            self.error_count += 1
 
     def _cr_mail_accepted(self):
         doc = self
