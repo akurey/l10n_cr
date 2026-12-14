@@ -1,6 +1,6 @@
 {
     'name': 'Facturación electrónica Costa Rica POS',
-    'version': '19.0.1.0.6',
+    'version': '19.0.1.0.7',
     'author': 'TechMicro Inc S.A., Odoo CR',
     'license': 'OPL-1',
     'website': 'http://www.techmicrocr.com',
@@ -12,6 +12,7 @@
     'data': [
         'views/electronic_invoice_views.xml',
         'data/data.xml',
+        'data/mail_activity_data.xml',
         'data/payment_methods_data.xml',
         'views/pos_payment_method.xml',
     ],
