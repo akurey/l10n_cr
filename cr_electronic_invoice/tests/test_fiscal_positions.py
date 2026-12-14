@@ -68,6 +68,21 @@ class TestFiscalPositions(TransactionCase):
         self.assertEqual(search([('company_id', '=', self.company.id)]), positions)
         self.assertEqual(self.env['account.tax'].search([('company_id', '=', self.company.id)]), taxes)
 
+    def test_the_english_names_of_an_existing_database_are_read_in_spanish(self):
+        self.env['res.lang']._activate_lang('es_CR')
+        exempt, export = self._position('Exempt'), self._position('Export')
+        # as a database made without Spanish has them; one of them renamed by hand
+        for position, name in ((exempt, 'Exempt'), (export, 'Ventas al exterior')):
+            position.update_field_translations('name', {'es_CR': name})
+        positions = self.env['account.fiscal.position'].search([('company_id', '=', self.company.id)])
+
+        self.env['account.fiscal.position']._cr_ensure_positions(self.company)
+
+        self.assertEqual(exempt.with_context(lang='es_CR').name, 'Exento')
+        self.assertEqual(exempt.with_context(lang='en_US').name, 'Exempt')
+        self.assertEqual(export.with_context(lang='es_CR').name, 'Ventas al exterior')
+        self.assertEqual(self.env['account.fiscal.position'].search([('company_id', '=', self.company.id)]), positions)
+
     def test_a_position_of_the_company_with_its_own_tax_is_not_replaced(self):
         """A position typed by hand, still without taxes, is found by its name."""
         other = self.env['res.company'].create(

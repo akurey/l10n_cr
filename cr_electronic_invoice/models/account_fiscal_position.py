@@ -19,7 +19,9 @@ class AccountFiscalPosition(models.Model):
         # sudo: installation of the module or of the chart, not a user action
         env = self.sudo().with_context(lang='en_US', active_test=False).env
         companies = (companies or env['res.company'].search([])).with_env(env)
-        for company in companies.filtered(lambda c: c.account_fiscal_country_id.code == 'CR'):
+        companies = companies.filtered(lambda c: c.account_fiscal_country_id.code == 'CR')
+        env['account.fiscal.position']._cr_name_in_spanish(companies)
+        for company in companies:
             # a chart loaded after the module left its VAT without the codes of the rate
             env['account.tax'].search([('company_id', '=', company.id)])._cr_fill_iva_codes()
             # the VAT of the sales: not one that already replaces another (the destination of a position)
@@ -40,6 +42,18 @@ class AccountFiscalPosition(models.Model):
                 maps=lambda tax: not tax.amount and tax.iva_tax_code == '01' and not tax.has_exoneration)
             env['account.fiscal.position']._cr_ensure_exoneration_position(
                 company, ivas.filtered(lambda tax: tax.amount == 13))
+
+    @api.model
+    def _cr_name_in_spanish(self, companies):
+        """Positions a database already has under an English name of the module get the Spanish one. A name someone
+        changed, in either language, stays as it is."""
+        spanish = {'Exempt': 'Exento', 'Export': 'Exportación'}
+        installed = [code for code, _name in self.env['res.lang'].get_installed() if code.startswith('es')]
+        for position in self.with_context(active_test=False).search([('company_id', 'in', companies.ids)]):
+            english = position.with_context(lang='en_US').name
+            langs = [lang for lang in installed if position.with_context(lang=lang).name == english]
+            if english in spanish and langs:
+                position.update_field_translations('name', {lang: spanish[english] for lang in langs})
 
     def _cr_positions_of(self, company, names):
         """The company's positions (archived too) with one of these names, in any language."""
