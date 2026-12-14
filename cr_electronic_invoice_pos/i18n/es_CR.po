@@ -752,3 +752,13 @@ msgstr ""
 #: code:addons/cr_electronic_invoice_pos/models/electronic_invoice.py:0
 msgid "The sale this note returns has no key."
 msgstr "La venta que devuelve esta nota no tiene clave."
+
+#. module: cr_electronic_invoice_pos
+#. odoo-python
+#: code:addons/cr_electronic_invoice_pos/models/account_move.py:0
+msgid ""
+"The electronic document of this sale is the one of the point of sale order "
+"%(order)s: the invoice takes no key of its own."
+msgstr ""
+"El comprobante electrónico de esta venta es el de la orden del punto de venta "
+"%(order)s: la factura no toma una clave propia."

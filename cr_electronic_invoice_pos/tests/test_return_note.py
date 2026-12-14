@@ -87,6 +87,23 @@ class TestReturnNote(AccountTestInvoicingCommon):
         order.action_pos_order_paid()
         return order
 
+    def test_an_invoice_of_the_till_confirmed_again_takes_no_key_of_its_own(self):
+        journal = self.company_data['default_journal_sale']
+        journal.FE_sequence_id = self.env['ir.sequence'].create({'name': "FE de prueba", 'padding': 10})
+        order = self._sell(1, self.customer, to_invoice=True)
+        order._generate_pos_order_invoice()
+        invoice = order.account_move
+        self.assertTrue(order.number_electronic)
+        self.assertFalse(invoice.number_electronic)
+        # the point of sale lets nobody reset an invoice while its session is open
+        order.session_id.state = 'closed'
+        invoice.button_draft()
+        self.assertEqual(invoice.state, 'draft')
+        invoice.action_post()
+        self.assertEqual(invoice.state, 'posted')
+        self.assertFalse(invoice.number_electronic, "the document of the sale is the order's")
+        self.assertTrue(invoice.message_ids.filtered(lambda m: order.name in (m.body or '')))
+
     def _send(self):
         """The till's cron, with Hacienda's answer faked."""
         with patch.object(api_facturae, 'get_token_hacienda', return_value='token de prueba'), \
