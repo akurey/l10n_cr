@@ -29,6 +29,17 @@ class TestPosEinvoice(PosEinvoiceCommon):
         xml = self._signed_xml(invoice, 'FacturaElectronica_V4.4.xsd')
         self.assertEqual(self._text(xml, 'TipoMedioPago'), sinpe.sequence)
 
+    def test_an_invoice_confirmed_again_keeps_its_key(self):
+        invoice = self._sell().account_move
+        key = invoice.number_electronic
+        # the point of sale lets nobody reset an invoice while its session is open
+        self.config.current_session_id.action_pos_session_closing_control()
+        invoice.button_draft()
+        self.assertEqual(invoice.state, 'draft')
+        invoice.action_post()
+        self.assertEqual(invoice.state, 'posted')
+        self.assertEqual(invoice.number_electronic, key, "Hacienda knows the sale by one key")
+
     def test_the_change_is_not_part_of_the_cash_received(self):
         # 1000 paid with 600 by card and 1000 in cash, 600 of change: the card received more
         order = self._sell(payments=[(self.card, 600), (self.cash, 1000), (self.cash, -600)])

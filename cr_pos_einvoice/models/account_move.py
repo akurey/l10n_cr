@@ -45,7 +45,8 @@ class AccountMove(models.Model):
         issue: an export invoice for an export customer, a ticket for one whose tax ID has no type."""
         # also when a document Hacienda rejected is replaced, which asks for a new sequence outside the till
         of_the_till = self.env.context.get('cr_pos_document') or self.sudo().pos_order_ids
-        if not (of_the_till and self.is_sale_document()):
+        # off next to a module that gives the key to the sale itself
+        if not (of_the_till and self.is_sale_document() and self.company_id._cr_pos_issues_electronic_documents()):
             return super().get_invoice_sequence()
         kind = self._cr_pos_document_type()
         sequence = self.journal_id[f'{kind}_sequence_id']
