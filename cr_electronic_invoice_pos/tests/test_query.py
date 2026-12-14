@@ -66,6 +66,11 @@ class TestQueryCut(CrPosCase):
         self._query(['token de prueba'] * 2, [ACCEPTED, ACCEPTED], mail_error=ValueError("plantilla rota"))
         self.assertEqual(sales.mapped('state_tributacion'), ['aceptado', 'aceptado'])
         self.assertEqual(sales.mapped('state_email'), [False, False])
+        with patch.object(self.registry['mail.template'], 'send_mail', autospec=True) as mail:
+            self.env['pos.order']._reenviacorreos_pos(20)
+        self.assertEqual(sorted(call.args[1] for call in mail.call_args_list if call.args[1] in sales.ids),
+                         sorted(sales.ids), "each customer gets the ticket once")
+        self.assertEqual(sales.mapped('state_email'), ['sent', 'sent'])
 
     def test_refused_credentials_fail_the_run_and_keep_what_was_answered(self):
         sales = self._sent_sales()
