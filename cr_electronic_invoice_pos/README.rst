@@ -40,6 +40,29 @@ Más información en: https://www.hacienda.go.cr/ATV/ComprobanteElectronico/frmA
 Changelog
 =========
 
+19.0.1.0.11
+~~~~~~~~~~~
+
+* The status query starts with the orders asked about longest ago, so orders that keep failing cannot hold the whole
+  batch.
+
+19.0.1.0.10
+~~~~~~~~~~~
+
+* A ticket Hacienda has not answered yet, or does not list yet, stays in the queue and is asked about again. After
+  10 checks without a final answer it goes to "error".
+
+19.0.1.0.9
+~~~~~~~~~~
+
+* The mail of an accepted ticket is sent again: it was failing on a field that no longer exists.
+
+19.0.1.0.8
+~~~~~~~~~~
+
+* When Hacienda cuts in the middle of a status query, the answers already received are kept. A company that cannot
+  be reached is skipped until the next run.
+
 19.0.1.0.7
 ~~~~~~~~~~
 
