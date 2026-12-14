@@ -88,7 +88,8 @@ class PosOrder(models.Model):
             if vals['move_type'] == 'out_refund' and original.number_electronic and original.payment_methods_id:
                 vals['payment_methods_id'] = original.payment_methods_id.id
         if vals['move_type'] == 'out_invoice' and self._cr_is_sale_on_account():
-            term = self.env['account.payment.term'].browse(vals.get('invoice_payment_term_id'))
+            # the sale conditions are readable by accounting only, and a cashier sells without it
+            term = self.env['account.payment.term'].browse(vals.get('invoice_payment_term_id')).sudo()
             # without a term, or with a cash one, the document would say the sale was paid on the spot. A term
             # that does give time is the customer's: without a sale condition it is left to be completed
             immediate = all(line.delay_type == 'days_after' and not line.nb_days for line in term.line_ids)
