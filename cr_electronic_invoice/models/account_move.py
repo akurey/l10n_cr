@@ -2306,6 +2306,12 @@ class AccountInvoiceElectronic(models.Model):
         # e.g. core's "auto-post similar bills?" suggestion, shown after posting
         return result
 
+    def _cr_payment_method_totals(self, total, vat_given_back=0.0):
+        """The means of payment of the document as (code, amount) pairs, adding up to its total. The amount is
+        only reported when there is more than one: a single one goes without it."""
+        self.ensure_one()
+        return [(str(self.payment_methods_id.sequence), None)]
+
     def _cr_einvoice_situation(self):
         """Situation of the document for its electronic number (a key of SituacionComprobante)."""
         self.ensure_one()

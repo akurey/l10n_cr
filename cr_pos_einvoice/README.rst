@@ -12,7 +12,8 @@ Configuration
   (ten digits, no prefix).
 * Set the Hacienda payment method on each payment method of the point of sale, above all on cards and SINPE. Left
   empty: cash for a cash journal, card for a payment terminal, bank transfer otherwise. A sale paid with several
-  methods reports the one of the largest payment.
+  methods lists each one with its amount, four at most: beyond that the smallest ones go together as *Other* (99).
+  Change comes out of the cash. A sale partly on account and a credit note report a single method.
 * A SINPE Móvil method (Hacienda code 06) asks the cashier for the reference number of each payment and refuses one
   that already paid another sale. *Unique Reference Required* on the payment method turns this on for transfers too.
   The till needs a connection to check the number. A sale already charged that reaches the server with a repeated number is kept, with a note

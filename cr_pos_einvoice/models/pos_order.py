@@ -66,8 +66,8 @@ class PosOrder(models.Model):
         return {**super()._get_invoice_post_context(), 'cr_pos_einvoice': True}
 
     def _cr_hacienda_payment_method(self):
-        """How the document says the sale was paid: the method that received the largest amount, once the change
-        is taken out of the cash it came from. What stays on the customer's account has not been paid: a sale
+        """The payment method of the invoice, which the document reports unless it can list several with their
+        amounts: the method that received the largest amount, once the change is taken out of the cash it came from. What stays on the customer's account has not been paid: a sale
         entirely on account reports the customer's usual method, or a bank transfer."""
         received = self.payment_ids.filtered(lambda p: p.payment_method_id.type != 'pay_later')
         net = {method: abs(sum(payments.mapped('amount')))

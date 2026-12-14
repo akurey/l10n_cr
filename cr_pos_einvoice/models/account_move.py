@@ -1,4 +1,12 @@
+from collections import defaultdict
+
 from odoo import models
+
+# the XML takes four means of payment at most
+MAX_PAYMENT_METHODS = 4
+OTHER_PAYMENT_CODE = '99'
+CASH_PAYMENT_CODE = '01'
+CARD_PAYMENT_CODE = '02'
 
 
 class AccountMove(models.Model):
@@ -39,6 +47,39 @@ class AccountMove(models.Model):
         self.ensure_one()
         self.tipo_documento = 'disabled'
         self._message_log(body=reason)
+
+    def _cr_payment_method_totals(self, total, vat_given_back=0.0):
+        """A sale of the point of sale paid with several means reports each one with what it covered of the
+        document. A credit note, and a sale partly on the customer's account, report only the invoice's method."""
+        single = super()._cr_payment_method_totals(total, vat_given_back)
+        payments = self.sudo().pos_order_ids.payment_ids
+        if self.move_type != 'out_invoice' or any(p.payment_method_id.type == 'pay_later' for p in payments):
+            return single
+        received = defaultdict(float)
+        for payment in payments:
+            # the change is a negative payment in cash: it comes out of the cash
+            method = payment.payment_method_id._cr_hacienda_payment_method()
+            received[str(method.sequence)] += payment.amount
+        amounts = sorted(((code, round(amount, 5)) for code, amount in received.items()
+                          if round(amount, 5) > 0), key=lambda item: item[1], reverse=True)
+        if len(amounts) < 2:
+            return single
+        if len(amounts) > MAX_PAYMENT_METHODS:
+            kept = dict(amounts[:MAX_PAYMENT_METHODS - 1])
+            kept[OTHER_PAYMENT_CODE] = kept.get(OTHER_PAYMENT_CODE, 0) + sum(
+                amount for code, amount in amounts[MAX_PAYMENT_METHODS - 1:])
+            amounts = list(kept.items())
+        # the amounts add up to the document: the VAT given back was charged to the card and is not part of it,
+        # and whatever still differs is the till's rounding, which is made in cash
+        amounts = dict(amounts)
+        if vat_given_back and CARD_PAYMENT_CODE in amounts:
+            amounts[CARD_PAYMENT_CODE] -= vat_given_back
+        rounded = CASH_PAYMENT_CODE if CASH_PAYMENT_CODE in amounts else next(iter(amounts))
+        amounts[rounded] += total - sum(amounts.values())
+        amounts = {code: round(amount, 5) for code, amount in amounts.items()}
+        if min(amounts.values()) <= 0:
+            return single
+        return list(amounts.items())
 
     def get_invoice_sequence(self):
         """A paid sale cannot be held by the customer's data, so the point of sale chooses the document it can

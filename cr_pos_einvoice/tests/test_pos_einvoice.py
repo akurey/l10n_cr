@@ -111,6 +111,61 @@ class TestPosEinvoice(PosEinvoiceCommon):
             xml = self._signed_xml(order.account_move, 'FacturaElectronica_V4.4.xsd')
             self.assertEqual(self._text(xml, 'TipoMedioPago'), code, method.name)
 
+    def _means_of_payment(self, xml):
+        means = []
+        for node in xml.xpath('//*[local-name()="MedioPago"]'):
+            values = {child.tag.split('}')[1]: child.text for child in node}
+            amount = values.get('TotalMedioPago')
+            means.append((values['TipoMedioPago'], amount and float(amount)))
+        return means
+
+    def _means_of_sale(self, payments, quantity=1, **kwargs):
+        order = self._sell(quantity, partner=self.customer, payments=payments, **kwargs)
+        xml = self._signed_xml(order.account_move, 'FacturaElectronica_V4.4.xsd')
+        means = self._means_of_payment(xml)
+        if len(means) > 1:
+            self.assertAlmostEqual(sum(amount for code, amount in means),
+                                   float(self._text(xml, 'TotalComprobante')), 5)
+        return means
+
+    def test_a_sale_paid_with_two_means_reports_each_with_its_amount(self):
+        means = self._means_of_sale([(self.cash, 400), (self.card, 600)])
+        self.assertEqual(means, [('02', 600), ('01', 400)])
+
+    def test_the_change_comes_out_of_the_cash(self):
+        means = self._means_of_sale([(self.card, 700), (self.cash, 500), (self.cash, -200)])
+        self.assertEqual(means, [('02', 700), ('01', 300)])
+
+    def test_the_rounding_of_the_till_is_taken_from_the_cash(self):
+        order = self._sell(partner=self.customer, payments=[(self.cash, 400), (self.card, 600)])
+        self.assertEqual(order.account_move._cr_payment_method_totals(998), [('02', 600), ('01', 398)])
+
+    def test_two_tills_methods_with_one_code_are_one_mean_of_payment(self):
+        other_card = self.card.copy({'name': "Otra tarjeta de prueba"})
+        self.config.payment_method_ids |= other_card
+        self.assertEqual(self._means_of_sale([(self.card, 400), (other_card, 600)]), [('02', None)])
+
+    def test_a_sale_partly_on_account_reports_one_mean_of_payment(self):
+        self.assertEqual(self._means_of_sale([(self.cash, 400), (self.on_account, 600)]), [('01', None)])
+
+    def test_the_vat_given_back_comes_out_of_the_card(self):
+        means = self._means_of_sale([(self.cash, 400), (self.card, 600)], product=self.health)
+        self.assertEqual([code for code, amount in means], ['02', '01'])
+        self.assertEqual(dict(means)['01'], 400)
+        self.assertLess(dict(means)['02'], 600)
+
+    def test_more_means_than_the_document_takes_are_grouped_as_other(self):
+        sinpe = self._sinpe()
+        cheque, third_party = (self.card.copy({
+            'name': name,
+            'cr_payment_method_id': self.env.ref('cr_electronic_invoice.PaymentMethods_%s' % number).id,
+        }) for name, number in (("Cheque de prueba", 3), ("Recaudado de prueba", 5)))
+        self.config.current_session_id.action_pos_session_closing_control()
+        self.config.payment_method_ids |= cheque | third_party
+        means = self._means_of_sale([(self.cash, 100), (self.card, 400), (sinpe, 300), (cheque, 150),
+                                     (third_party, 50)])
+        self.assertEqual(means, [('02', 400), ('06', 300), ('03', 150), ('99', 150)])
+
     def test_a_sinpe_reference_pays_one_sale(self):
         sinpe = self._sinpe()
         self.assertTrue(sinpe.cr_unique_reference)
