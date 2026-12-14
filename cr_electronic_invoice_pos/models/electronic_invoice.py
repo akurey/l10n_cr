@@ -154,6 +154,7 @@ class PosOrder(models.Model):
         'sent', 'Sent'), ('fe_error', 'Error FE')], 'Email state', copy=False)
     error_count = fields.Integer(
         string="Amount of errors", default="0")
+    einvoice_checked_at = fields.Datetime(copy=False, readonly=True)  # last status query
     tipo_documento = fields.Selection(
         oldname='doc_type',
         selection=[
@@ -349,13 +350,16 @@ class PosOrder(models.Model):
             ('state', 'in', ('paid', 'done', 'invoiced')),
             ('number_electronic', '!=', False),
             ('state_tributacion', 'in', ('recibido', 'procesando'))
-            ], limit=max_orders)
+            ], order='einvoice_checked_at asc nulls first, id', limit=max_orders)
         total_orders = len(pos_orders)
         current_order = 0
         _logger.info(
             'E-INV CR - Consulta Hacienda - POS Orders to check: %s', total_orders)
         unreachable = self.env['res.company']
         for doc in pos_orders:
+            # to the back of the queue, whatever the query does: one that always fails cannot keep a place
+            doc.einvoice_checked_at = fields.Datetime.now()
+            self.env['ir.cron']._commit_progress()
             company = doc.company_id
             if company.frm_ws_ambiente == 'disabled' or company in unreachable:
                 continue
