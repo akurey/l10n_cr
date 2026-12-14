@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <template id="ticket_invoice" name="Electronic invoice for a ticket">
+        <t t-call="portal.frontend_layout">
+            <t t-set="no_footer" t-value="True"/>
+            <t t-set="additional_title">Electronic invoice</t>
+            <div class="container py-4 o_cr_pos_ticket_invoice">
+                <div class="row justify-content-center">
+                    <div class="col-lg-7">
+                        <h3 class="mb-2">Electronic invoice</h3>
+                        <p class="text-muted">
+                            Receipt <t t-out="order.pos_reference"/> from <t t-out="order.company_id.name"/>
+                        </p>
+                        <div t-if="error" class="alert alert-warning" role="alert" t-out="error"/>
+                        <form t-if="not blocked" method="post" action="/pos/ticket/validate">
+                            <input type="hidden" name="csrf_token" t-att-value="request.csrf_token()"/>
+                            <input type="hidden" name="access_token" t-att-value="order.access_token"/>
+                            <div class="row g-2 mb-2">
+                                <div class="col-md-5">
+                                    <label class="form-label" for="cr_ticket_type">Identification type</label>
+                                    <select class="form-select" id="cr_ticket_type" name="identification_type">
+                                        <t t-foreach="id_types" t-as="id_type">
+                                            <option t-att-value="id_type.code" t-out="id_type.name"
+                                                    t-att-selected="id_type.code == values['identification_type']"/>
+                                        </t>
+                                    </select>
+                                </div>
+                                <div class="col-md-7">
+                                    <label class="form-label" for="cr_ticket_vat">Identification number</label>
+                                    <input class="form-control" id="cr_ticket_vat" name="vat" required="required"
+                                           autocomplete="off" t-att-value="values['vat']" placeholder="112340567"/>
+                                </div>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label" for="cr_ticket_name">Name or company name</label>
+                                <input class="form-control" id="cr_ticket_name" name="name" autocomplete="name"
+                                       t-att-value="values['name']"/>
+                                <div class="form-text">The name registered in Hacienda is used when it is available.</div>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label" for="cr_ticket_email">E-mail to receive the invoice</label>
+                                <input class="form-control" id="cr_ticket_email" name="email" type="email"
+                                       required="required" t-att-value="values['email']"/>
+                            </div>
+                            <div t-if="lookup and len(lookup['choices']) > 1" class="mb-3">
+                                <p class="mb-1">Name in Hacienda: <strong t-out="lookup['name']"/></p>
+                                <label class="form-label" for="cr_ticket_activity">Economic activity</label>
+                                <select class="form-select" id="cr_ticket_activity" name="activity" required="required">
+                                    <option value="">Choose the activity for the invoice</option>
+                                    <t t-foreach="lookup['choices']" t-as="activity">
+                                        <option t-att-value="activity[0]" t-out="'%s - %s' % (activity[0], activity[1])"/>
+                                    </t>
+                                </select>
+                            </div>
+                            <p class="small text-muted">
+                                Your electronic ticket is cancelled with a credit note and the invoice is issued in this
+                                name. It cannot be changed afterwards.
+                            </p>
+                            <button type="submit" class="btn btn-primary">Get my invoice</button>
+                        </form>
+                        <p class="mt-3 mb-0"><a t-att-href="ticket_url">See my electronic ticket</a></p>
+                    </div>
+                </div>
+            </div>
+        </t>
+    </template>
+</odoo>
