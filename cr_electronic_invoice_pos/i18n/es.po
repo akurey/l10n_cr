@@ -774,3 +774,82 @@ msgid ""
 msgstr ""
 "El comprobante electrónico de esta venta es el de la orden del punto de venta "
 "%(order)s: la factura no toma una clave propia."
+
+#. module: cr_electronic_invoice_pos
+#: code:addons/cr_electronic_invoice_pos/models/electronic_invoice.py:0
+#, python-format
+msgid "The electronic document could not be made: %s"
+msgstr "No se pudo generar el comprobante electrónico: %s"
+
+#. module: cr_electronic_invoice_pos
+#: code:addons/cr_electronic_invoice_pos/models/electronic_invoice.py:0
+#, python-format
+msgid "The document could not be sent after %(count)s attempts: %(error)s"
+msgstr "No se pudo enviar el comprobante después de %(count)s intentos: %(error)s"
+
+#. module: cr_electronic_invoice_pos
+#: code:addons/cr_electronic_invoice_pos/models/electronic_invoice.py:0
+#, python-format
+msgid "URGENT: problem with the electronic document %s"
+msgstr "URGENTE: problema con el comprobante electrónico %s"
+
+#. module: cr_electronic_invoice_pos
+#: code:addons/cr_electronic_invoice_pos/models/electronic_invoice.py:0
+#, python-format
+msgid "Open the order, fix the cause and, if it shows it, press \"Retry Sending\"."
+msgstr "Abrí la orden, corregí la causa y, si aparece, presioná \"Reintentar envío\"."
+
+#. module: cr_electronic_invoice_pos
+#: code:addons/cr_electronic_invoice_pos/models/electronic_invoice.py:0
+#, python-format
+msgid "Hacienda already has this document: its answer is checked automatically in a few minutes."
+msgstr "Hacienda ya tiene este comprobante: su respuesta se consulta automáticamente en unos minutos."
+
+#. module: cr_electronic_invoice_pos
+#: code:addons/cr_electronic_invoice_pos/models/electronic_invoice.py:0
+#, python-format
+msgid "Sending again. The XML Hacienda did not receive:"
+msgstr "Enviando de nuevo. El XML que Hacienda no recibió:"
+
+#. module: cr_electronic_invoice_pos
+#: code:addons/cr_electronic_invoice_pos/models/electronic_invoice.py:0
+#, python-format
+msgid "Hacienda could not be queried right now. Try again in a few minutes."
+msgstr "No se pudo consultar a Hacienda en este momento. Probá de nuevo en unos minutos."
+
+#. module: cr_electronic_invoice_pos
+#: model_terms:ir.ui.view,arch_db:cr_electronic_invoice_pos.view_pos_order_electronic_invoice_form
+msgid "Retry Sending"
+msgstr "Reintentar envío"
+
+#. module: cr_electronic_invoice_pos
+#: model_terms:ir.ui.view,arch_db:cr_electronic_invoice_pos.view_pos_order_electronic_invoice_form
+msgid "There is a problem with the electronic document."
+msgstr "Hay un problema con el comprobante electrónico."
+
+#. module: cr_electronic_invoice_pos
+#: model_terms:ir.ui.view,arch_db:cr_electronic_invoice_pos.view_pos_order_electronic_invoice_form
+msgid "Fix what failed (see the messages below) and press \"Retry Sending\"."
+msgstr "Corregí lo que falló (ver los mensajes abajo) y presioná \"Reintentar envío\"."
+
+#. module: cr_electronic_invoice_pos
+#: model_terms:ir.ui.view,arch_db:cr_electronic_invoice_pos.view_pos_order_electronic_invoice_filter
+msgid "Electronic Documents with Problems"
+msgstr "Comprobantes electrónicos con problemas"
+
+#. module: cr_electronic_invoice_pos
+#: model:mail.activity.type,name:cr_electronic_invoice_pos.mail_activity_einvoice_issue_pos
+msgid "Electronic Document Problem (Point of Sale)"
+msgstr "Problema con comprobante electrónico (punto de venta)"
+
+#. module: cr_electronic_invoice_pos
+#: code:addons/cr_electronic_invoice_pos/models/electronic_invoice.py:0
+#, python-format
+msgid "The electronic documents cannot be signed"
+msgstr "No se pueden firmar los comprobantes electrónicos"
+
+#. module: cr_electronic_invoice_pos
+#: code:addons/cr_electronic_invoice_pos/models/electronic_invoice.py:0
+#, python-format
+msgid "Check the certificate and the PIN of the company: %s"
+msgstr "Revisá el certificado y el PIN de la empresa: %s"

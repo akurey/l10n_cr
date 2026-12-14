@@ -100,7 +100,15 @@
             <xpath expr="//sheet[1]" position="after">
                 <chatter/>
             </xpath>
+            <xpath expr="//header" position="after">
+                <div class="alert alert-danger mb-0" role="alert" invisible="state_tributacion != 'error'">
+                    <strong>There is a problem with the electronic document.</strong>
+                    Fix what failed (see the messages below) and press "Retry Sending".
+                </div>
+            </xpath>
             <xpath expr="//button[@name='refund']" position="after">
+                <button name="action_cr_einvoice_retry" type="object" string="Retry Sending" class="btn-primary"
+                        groups="account.group_account_invoice" invisible="state_tributacion != 'error'"/>
                 <button name="action_invoice_sent" type="object" string="Re-send mail" invisible="state_tributacion != 'aceptado'"/>
             </xpath>
         </field>
@@ -125,6 +133,8 @@
         <field name="inherit_id" ref="point_of_sale.view_pos_order_filter"/>
         <field name="arch" type="xml">
             <filter name="order_month" position="after">
+                <filter name="einvoice_problems" string="Electronic Documents with Problems"
+                        domain="[('state_tributacion', 'in', ('error', 'rechazado'))]"/>
                 <filter string="Estado Tributacion" name="order_estado_tributacion" domain="[]" context="{'group_by':'state_tributacion'}"/>
             </filter>
         </field>

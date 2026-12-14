@@ -1,9 +1,11 @@
 import base64
 import logging
+import psycopg2
 from odoo import models, fields, api, _
 from odoo.exceptions import UserError
 from odoo.addons.cr_electronic_invoice.models import api_facturae
-from odoo.addons.cr_electronic_invoice.models.account_move import REFERENCE_DOCUMENT_CODES
+from odoo.addons.cr_electronic_invoice.models.account_move import MAX_SEND_ATTEMPTS, REFERENCE_DOCUMENT_CODES
+from markupsafe import Markup
 from xml.sax.saxutils import escape
 import datetime
 import pytz
@@ -14,6 +16,7 @@ _logger = logging.getLogger(__name__)
 
 # what Hacienda answered or was never asked: it does not have the sale under that key
 NOT_DECLARED_STATES = ('rechazado', 'rejected', 'no_aplica')
+EINVOICE_ISSUE_ACTIVITY = 'cr_electronic_invoice_pos.mail_activity_einvoice_issue_pos'
 
 
 class AccountJournal(models.Model):
@@ -71,7 +74,7 @@ class PosConfig(models.Model):
 
 class PosOrder(models.Model):
     _name = "pos.order"
-    _inherit = ["pos.order", "mail.thread"]
+    _inherit = ["pos.order", "mail.thread", "mail.activity.mixin"]
 
     def action_invoice_sent(self):
         email_template = self.env.ref(
@@ -507,14 +510,53 @@ class PosOrder(models.Model):
                                                    ('tipo_documento', 'in', ('TE', 'FE', 'NC')),
                                                    ('state_tributacion', '=', False)
                                                    ], order="date_order", limit=max_orders)
-        total_orders = len(pos_orders)
-        current_order = 0
-        _logger.info(
-            'E-INV CR - Valida Hacienda - POS Orders to check: %s', total_orders)
-        for doc in pos_orders:
-            current_order += 1
-            _logger.info('E-INV CR - Valida Hacienda - POS Order: "%s"  -  %s / %s',
-                         doc.number_electronic, current_order, total_orders)
+        _logger.info('E-INV CR - Valida Hacienda - POS Orders to check: %s', len(pos_orders))
+        unreachable = self.env['res.company']
+        certificate_errors = {}
+        for order in pos_orders:
+            company = order.company_id
+            if company in unreachable:
+                continue  # Hacienda did not answer: the rest of its orders wait for the next run
+            if not order.xml_comprobante and company.frm_ws_ambiente != 'disabled':
+                if company not in certificate_errors:
+                    certificate_errors[company] = self._cr_certificate_error(company)
+                    if certificate_errors[company]:
+                        order._cr_certificate_alert(certificate_errors[company])
+                if certificate_errors[company]:
+                    continue  # nothing is wrong with the order: it stays in the queue
+            try:
+                with self.env.cr.savepoint():
+                    unreachable |= order._cr_send_to_hacienda()
+            except psycopg2.Error:
+                raise  # the database, not the order: the whole run is tried again
+            except Exception as error:
+                # one document that cannot be made does not stop the others
+                _logger.exception('E-INV CR - %s could not be made', order.number_electronic)
+                order._cr_einvoice_fail(_('The electronic document could not be made: %s', error))
+        _logger.info('E-INV CR 014 - Valida Hacienda POS- Finalizado Exitosamente')
+
+    def _cr_certificate_error(self, company):
+        """Why nothing can be signed for the company, or False."""
+        try:
+            api_facturae.p12_expiration_date(company.sudo().signature, company.sudo().frm_pin)
+        except Exception as error:
+            _logger.error('E-INV CR - %s cannot sign: %s', company.name, error)
+            return str(error) or type(error).__name__
+        return False
+
+    def _cr_certificate_alert(self, error):
+        """Tell the company once, on its oldest waiting order, that nothing can be signed."""
+        self.ensure_one()
+        subject = _('The electronic documents cannot be signed')
+        if not self.message_ids.filtered(lambda message: message.subject == subject):
+            self.message_post(subject=subject, body=_('Check the certificate and the PIN of the company: %s', error))
+            self._cr_einvoice_alert()
+
+    def _cr_send_to_hacienda(self):
+        """Sign and send each order. Return the companies for which Hacienda did not answer."""
+        unreachable = self.env['res.company']
+        for doc in self:
+            _logger.info('E-INV CR - Valida Hacienda - POS Order: "%s"', doc.number_electronic)
             doc_name = doc.number_electronic
             if not doc_name or not doc_name.isalnum() or doc.company_id.frm_ws_ambiente == 'disabled':
                 _logger.error(
@@ -706,28 +748,30 @@ class PosOrder(models.Model):
                     fecha_emision_referencia, codigo_referencia, razon_referencia)
                 xml_to_sign = str(xml_string_builder)
                 xml_firmado = api_facturae.sign_xml(
-                    doc.company_id.signature, doc.company_id.frm_pin, xml_to_sign)
+                    doc.company_id.sudo().signature, doc.company_id.sudo().frm_pin, xml_to_sign)
                 doc.fname_xml_comprobante = doc.tipo_documento + '_' + doc_name + '.xml'
                 doc.xml_comprobante = base64.b64encode(xml_firmado)
                 _logger.info('E-INV CR - SIGNED XML:%s', doc.fname_xml_comprobante)
 
             else:
                 xml_firmado = doc.xml_comprobante
-            # get token
-            token_m_h = api_facturae.get_token_hacienda(
-                doc, doc.company_id.frm_ws_ambiente)
-            response_json = api_facturae.send_xml_fe(doc,
-                                                     token_m_h,
-                                                     date_cr,
-                                                     xml_firmado,
-                                                     doc.company_id.frm_ws_ambiente)
+            try:
+                token_m_h = api_facturae.get_token_hacienda(doc, doc.company_id.frm_ws_ambiente)
+                response_json = api_facturae.send_xml_fe(
+                    doc, token_m_h, date_cr, xml_firmado, doc.company_id.frm_ws_ambiente)
+            except Exception as error:
+                # the signed XML stays: if Hacienda did get it, the next send is answered as already received
+                doc._cr_send_failed(error)
+                if isinstance(error, api_facturae.HaciendaUnavailable):
+                    unreachable |= doc.company_id
+                continue
             response_status = response_json.get('status')
             response_text = response_json.get('text')
             if 200 <= response_status <= 299:
-                doc.state_tributacion = 'procesando'
+                doc.write({'state_tributacion': 'procesando', 'error_count': 0})
             else:
                 if response_text.find('ya fue recibido anteriormente') != -1:
-                    doc.state_tributacion = 'procesando'
+                    doc.write({'state_tributacion': 'procesando', 'error_count': 0})
                     doc.message_post(
                         subject=_('Error'), body=_('Ya recibido anteriormente, se pasa a consultar'))
                 elif doc.error_count > 10:
@@ -741,4 +785,94 @@ class PosOrder(models.Model):
                     doc.message_post(subject=_('Error'), body=response_text)
                     _logger.error('E-INV CR - Invoice: %s  Status: %s Error sending XML: %s',
                                   doc.name, response_status, response_text)
-        _logger.info('E-INV CR 014 - Valida Hacienda POS- Finalizado Exitosamente')
+        return unreachable
+
+    def _cr_send_failed(self, error):
+        """Hacienda could not be reached: the order stays in the queue, unless it has failed too many times."""
+        self.ensure_one()
+        self.error_count += 1
+        _logger.warning('E-INV CR - %s could not be sent: %s', self.number_electronic, error)
+        if self.error_count >= MAX_SEND_ATTEMPTS:
+            self._cr_einvoice_fail(_('The document could not be sent after %(count)s attempts: %(error)s',
+                                     count=self.error_count, error=error))
+        else:
+            self.state_tributacion = False
+
+    def _cr_einvoice_fail(self, detail):
+        """Leave the order in a state that needs someone (the company is alerted), saying why."""
+        self.ensure_one()
+        self.message_post(subject=_('Error'), body=detail)
+        self.state_tributacion = 'error'
+
+    def action_cr_einvoice_retry(self):
+        """Retry Sending, for an order in 'error' once its cause is fixed. The key does not change, and a document
+        Hacienda already has is not sent again."""
+        api_facturae.check_einvoice_sender(self.env)
+        for order in self.filtered(lambda o: o.state_tributacion == 'error'):
+            if order.xml_comprobante and len(order.number_electronic or '') == 50:
+                environment = order.company_id.frm_ws_ambiente
+                token = api_facturae.get_token_hacienda(order, environment)
+                status = api_facturae.consulta_clave(order.number_electronic, token, environment).get('status')
+                if status == 200:
+                    order.write({'state_tributacion': 'procesando', 'error_count': 0, 'state_email': False})
+                    order.message_post(body=_('Hacienda already has this document: its answer is checked '
+                                              'automatically in a few minutes.'))
+                    continue
+                if status != 400:
+                    raise UserError(_('Hacienda could not be queried right now. Try again in a few minutes.'))
+                # never received: the XML is made again from the current data, with the same key
+                order.message_post(
+                    body=_('Sending again. The XML Hacienda did not receive:'),
+                    attachments=[(order.fname_xml_comprobante or 'comprobante.xml',
+                                  base64.b64decode(order.xml_comprobante))])
+                order.write({'xml_comprobante': False, 'fname_xml_comprobante': False})
+            order.write({'state_tributacion': False, 'error_count': 0, 'state_email': False})
+            order._cr_send_to_hacienda()
+
+    def write(self, vals):
+        state = vals.get('state_tributacion')
+        failing = self.filtered(lambda o: o.state_tributacion != 'error') if state == 'error' else self.browse()
+        res = super().write(vals)
+        for order in failing:
+            order._cr_einvoice_alert()
+        if state == 'aceptado':
+            self.activity_feedback([EINVOICE_ISSUE_ACTIVITY])
+        return res
+
+    def _cr_einvoice_alert(self):
+        """Tell the company an order needs attention: an urgent e-mail and an activity for the responsible user."""
+        self.ensure_one()
+        company = self.company_id
+        user = company.einvoice_issue_user_id
+        order = self.with_context(lang=user.lang or company.partner_id.lang or self.env.lang)
+        subject = order.env._('URGENT: problem with the electronic document %s', self.number_electronic or self.name)
+        todo = order.env._('Open the order, fix the cause and, if it shows it, press "Retry Sending".')
+        # each on its own: losing one must not lose the other, nor the state of the order
+        for alert in (self._cr_einvoice_alert_email, self._cr_einvoice_alert_activity):
+            try:
+                with self.env.cr.savepoint():
+                    alert(subject, todo)
+            except Exception:
+                _logger.exception('E-INV CR - could not alert the company about %s', self.number_electronic)
+
+    def _cr_einvoice_alert_email(self, subject, todo):
+        email_to = self.company_id.einvoice_issue_email
+        if not email_to:
+            return
+        url = '%s/odoo/pos.order/%s' % (self.get_base_url(), self.id)
+        self.env['mail.mail'].sudo().create({
+            'subject': subject,
+            'body_html': Markup('<p>%s</p><p><a href="%s">%s</a></p>') % (todo, url, self.name),
+            'email_to': email_to,
+            'email_from': self.company_id.email_formatted or self.env.user.email_formatted,
+            'model': self._name,
+            'res_id': self.id,
+            'auto_delete': True,
+        })
+        self.env.ref('mail.ir_cron_mail_scheduler_action')._trigger()
+
+    def _cr_einvoice_alert_activity(self, subject, todo):
+        user = self.company_id.einvoice_issue_user_id
+        activity_type = self.env.ref(EINVOICE_ISSUE_ACTIVITY)
+        if user and not self.activity_ids.filtered(lambda a: a.activity_type_id == activity_type):
+            self.activity_schedule(EINVOICE_ISSUE_ACTIVITY, summary=subject, note=todo, user_id=user.id)

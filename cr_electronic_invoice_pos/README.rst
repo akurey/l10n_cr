@@ -40,6 +40,15 @@ Más información en: https://www.hacienda.go.cr/ATV/ComprobanteElectronico/frmA
 Changelog
 =========
 
+19.0.1.0.7
+~~~~~~~~~~
+
+* Hacienda being down no longer aborts the till's cron: the order stays in the queue, the company's other orders
+  wait for the next run and, after 10 attempts, the order goes to "error". An order that cannot be made goes to
+  "error" without stopping the others; a certificate or PIN that cannot sign leaves them queued and is told once.
+* An order in "error" alerts the company (activity and urgent e-mail, as for invoices), shows a banner and a
+  "Retry Sending" button, which asks Hacienda before sending again, and is found with a search filter.
+
 19.0.1.0.6
 ~~~~~~~~~~
 
