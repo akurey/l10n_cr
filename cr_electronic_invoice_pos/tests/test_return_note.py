@@ -151,6 +151,39 @@ class TestReturnNote(AccountTestInvoicingCommon):
         note.action_post()
         self.assertEqual(note.state, 'posted')
 
+    def _reissued_sale(self):
+        """Hacienda rejected the ticket of the till: its invoice was confirmed again and took a key of its own."""
+        self.company_data['default_journal_sale'].FE_sequence_id = self.env['ir.sequence'].create(
+            {'name': "FE de prueba", 'padding': 10})
+        sale = self._invoiced_sale()
+        sale.state_tributacion = 'rechazado'
+        session = sale.session_id
+        session.state = 'closed'  # the point of sale lets nobody reset an invoice while its session is open
+        sale.account_move.button_draft()
+        sale.account_move.action_post()
+        self.assertEqual(len(sale.account_move.number_electronic or ''), 50)
+        return sale
+
+    def test_the_return_of_a_reissued_sale_refers_to_its_invoice(self):
+        sale = self._reissued_sale()
+        for to_invoice in (False, True):
+            note = self._sell(-1, partner=self.customer, refunded=sale, to_invoice=to_invoice)
+            if to_invoice:
+                note._generate_pos_order_invoice()
+                self.assertFalse(note.account_move.number_electronic, "the note is the order's, once")
+            self.assertEqual((note.tipo_documento, note.pos_order_id, note.reference_code_id.code), ('NC', sale, '06'))
+            self.assertEqual(note.number_electronic[29:31], '03')
+            self._send()
+            xml = self._note(note)
+            self.assertEqual(self._reference(xml, 'TipoDocIR'), '01')
+            self.assertEqual(self._reference(xml, 'Numero'), sale.account_move.number_electronic)
+
+    def test_a_reissued_invoice_that_was_rejected_too_is_not_referred_to(self):
+        sale = self._reissued_sale()
+        sale.account_move.state_tributacion = 'rechazado'
+        note = self._sell(-1, partner=self.customer, refunded=sale)
+        self.assertFalse(note.number_electronic or note.pos_order_id)
+
     def _send(self):
         """The till's cron, with Hacienda's answer faked."""
         with patch.object(api_facturae, 'get_token_hacienda', return_value='token de prueba'), \

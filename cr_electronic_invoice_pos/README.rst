@@ -40,6 +40,12 @@ Más información en: https://www.hacienda.go.cr/ATV/ComprobanteElectronico/frmA
 Changelog
 =========
 
+19.0.1.0.6
+~~~~~~~~~~
+
+* A return of a sale Hacienda rejected, and whose invoice was confirmed again with a key of its own, is declared as
+  the credit note of that invoice.
+
 19.0.1.0.5
 ~~~~~~~~~~
 

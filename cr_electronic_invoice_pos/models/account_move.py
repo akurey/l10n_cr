@@ -1,6 +1,8 @@
 from odoo import models
 from odoo.exceptions import UserError
 
+from .electronic_invoice import NOT_DECLARED_STATES
+
 
 class AccountMove(models.Model):
     _inherit = 'account.move'
@@ -8,7 +10,7 @@ class AccountMove(models.Model):
     def _cr_till_documents(self):
         """The point of sale orders whose electronic document is the one of these invoices' sale."""
         return self.sudo().pos_order_ids.filtered(
-            lambda o: o.number_electronic and o.state_tributacion not in ('rechazado', 'rejected', 'no_aplica'))
+            lambda o: o.number_electronic and o.state_tributacion not in NOT_DECLARED_STATES)
 
     def _cr_check_credit_note_of_till_sale(self):
         """The invoice of an order with a key has none, so a credit note made from it would have nothing to
