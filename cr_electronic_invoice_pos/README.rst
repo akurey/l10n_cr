@@ -40,6 +40,12 @@ Más información en: https://www.hacienda.go.cr/ATV/ComprobanteElectronico/frmA
 Changelog
 =========
 
+19.0.1.0.5
+~~~~~~~~~~
+
+* No credit note by hand from the invoice of an order with a key: that invoice has none to refer to. The return is
+  made in the point of sale, which declares it.
+
 19.0.1.0.4
 ~~~~~~~~~~
 
