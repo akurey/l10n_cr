@@ -350,103 +350,135 @@ class PosOrder(models.Model):
         current_order = 0
         _logger.info(
             'E-INV CR - Consulta Hacienda - POS Orders to check: %s', total_orders)
+        unreachable = self.env['res.company']
         for doc in pos_orders:
-            if doc.company_id.frm_ws_ambiente == 'disabled':
+            company = doc.company_id
+            if company.frm_ws_ambiente == 'disabled' or company in unreachable:
                 continue
             current_order += 1
             _logger.info(
                 'E-INV CR - Consulta Hacienda - POS Order %s / %s', current_order, total_orders)
-            token_m_h = api_facturae.get_token_hacienda(
-                doc, doc.company_id.frm_ws_ambiente)
-            if doc.number_electronic and len(doc.number_electronic) == 50:
-                response_json = api_facturae.consulta_clave(
-                    doc.number_electronic, token_m_h, doc.company_id.frm_ws_ambiente)
+            try:
+                with self.env.cr.savepoint():
+                    if not doc._cr_query_hacienda():
+                        unreachable |= company  # the rest of its orders wait for the next run
+            except (psycopg2.Error, UserError):
+                raise  # the database or the credentials, not the order: the cron run fails and is seen
+            except Exception:
+                _logger.exception('E-INV CR - %s could not be queried', doc.number_electronic)
+            # what was answered stays, whatever happens to the next order: its mail has already left
+            self.env['ir.cron']._commit_progress(1)
+        _logger.info('E-INV CR - Consulta Hacienda POS - Finalizad Exitosamente')
 
-                status = response_json['status']
-                if status == 200:
-                    estado_m_h = response_json.get('ind-estado')
-                elif status == 400:
-                    estado_m_h = response_json.get('ind-estado')
-                    _logger.error(
-                        'E-INV CR - Error: %s Documento:%s no encontrado en Hacienda',
-                        estado_m_h, doc.number_electronic)
-                elif status in api_facturae.QUERY_NOT_ANSWERED:
-                    continue  # nothing about this order: the others are still checked
-                else:
-                    _logger.error(
-                        'E-INV CR - Error inesperado en Consulta Hacienda - Abortando')
-                    return
-                if estado_m_h == 'aceptado':
-                    doc.state_tributacion = estado_m_h
-                    doc.fname_xml_respuesta_tributacion = 'AHC_' + doc.number_electronic + '.xml'
-                    doc.xml_respuesta_tributacion = response_json.get('respuesta-xml')
-                    if doc.partner_id and doc.partner_id.email:
-                        email_template = self.env.ref('cr_electronic_invoice_pos.email_template_pos_invoice', False)
-                        attachment = self.env['ir.attachment'].search([
-                            ('res_model', '=', 'pos.order'),
-                            ('res_id', '=', doc.id),
-                            ('res_field', '=', 'xml_comprobante')
-                            ], limit=1)
-                        attachment.name = doc.fname_xml_comprobante
-                        # attachment.datas_fname = doc.fname_xml_comprobante
-                        attachment.mimetype = 'text/xml'
-                        attachment_resp = self.env['ir.attachment'].search([
-                            ('res_model', '=', 'pos.order'),
-                            ('res_id', '=', doc.id),
-                            ('res_field', '=', 'xml_respuesta_tributacion')
-                            ], limit=1)
-                        attachment_resp.name = doc.fname_xml_respuesta_tributacion
-                        # attachment_resp.datas_fname = doc.fname_xml_respuesta_tributacion
-                        attachment_resp.mimetype = 'text/xml'
-                        email_template.attachment_ids = [
-                            (6, 0, [attachment.id, attachment_resp.id])]
-                        email_template.with_context(
-                            type='binary',
-                            default_type='binary').send_mail(
-                                doc.id,
-                                raise_exception=False,
-                                force_send=True)
-                        email_template.attachment_ids = [(5, 0, 0)]
-                        doc.state_email = 'sent'
-                    else:
-                        doc.state_email = 'no_email'
-                        _logger.info('E-INV CR - Email no enviado - cliente no definido')
-                elif estado_m_h in ('firma_invalida'):
-                    if doc.error_count > 10:
-                        doc.state_tributacion = estado_m_h
-                        doc.fname_xml_respuesta_tributacion = 'AHC_' + doc.number_electronic + '.xml'
-                        doc.xml_respuesta_tributacion = response_json.get('respuesta-xml')
-                        doc.state_email = 'fe_error'
-                        _logger.error('E-INV CR - Email no enviado - factura rechazada')
-                    else:
-                        doc.error_count += 1
-                        doc.state_tributacion = 'procesando'
-                elif estado_m_h in ('rechazado', 'rejected'):
+    def _cr_query_hacienda(self):
+        """Ask Hacienda about this order. Return False if it answers nothing for the company."""
+        self.ensure_one()
+        doc = self
+        try:
+            token_m_h = api_facturae.get_token_hacienda(doc, doc.company_id.frm_ws_ambiente)
+        except api_facturae.HaciendaUnavailable as error:
+            _logger.warning('E-INV CR - Consulta Hacienda - no token: %s', error)
+            return False
+        if doc.number_electronic and len(doc.number_electronic) == 50:
+            response_json = api_facturae.consulta_clave(
+                doc.number_electronic, token_m_h, doc.company_id.frm_ws_ambiente)
+
+            status = response_json['status']
+            if status == 200:
+                estado_m_h = response_json.get('ind-estado')
+            elif status == 400:
+                estado_m_h = response_json.get('ind-estado')
+                _logger.error(
+                    'E-INV CR - Error: %s Documento:%s no encontrado en Hacienda',
+                    estado_m_h, doc.number_electronic)
+            elif status in api_facturae.QUERY_NOT_ANSWERED:
+                return True  # nothing about this order: the others are still checked
+            else:
+                _logger.error(
+                    'E-INV CR - Error inesperado en Consulta Hacienda - Abortando')
+                return False
+            if estado_m_h == 'aceptado':
+                doc.state_tributacion = estado_m_h
+                doc.fname_xml_respuesta_tributacion = 'AHC_' + doc.number_electronic + '.xml'
+                doc.xml_respuesta_tributacion = response_json.get('respuesta-xml')
+                try:
+                    with self.env.cr.savepoint():
+                        doc._cr_mail_accepted()
+                except psycopg2.Error:
+                    raise
+                except Exception:
+                    # without state_email the resend cron takes it
+                    _logger.exception('E-INV CR - %s was accepted; its mail failed', doc.number_electronic)
+            elif estado_m_h in ('firma_invalida'):
+                if doc.error_count > 10:
                     doc.state_tributacion = estado_m_h
                     doc.fname_xml_respuesta_tributacion = 'AHC_' + doc.number_electronic + '.xml'
                     doc.xml_respuesta_tributacion = response_json.get('respuesta-xml')
                     doc.state_email = 'fe_error'
                     _logger.error('E-INV CR - Email no enviado - factura rechazada')
-                elif estado_m_h == 'error':
-                    doc.state_tributacion = estado_m_h
-                    doc.state_email = 'fe_error'
                 else:
-                    if doc.error_count > 10:
-                        doc.state_tributacion = 'error'
-                    elif doc.error_count < 4:
-                        doc.error_count += 1
-                        doc.state_tributacion = 'procesando'
-                    else:
-                        doc.error_count += 1
-                        doc.state_tributacion = ''
-                    _logger.error(
-                        'E-INV CR - Consulta Hacienda - POS Order no encontrada: %s', doc.number_electronic)
+                    doc.error_count += 1
+                    doc.state_tributacion = 'procesando'
+            elif estado_m_h in ('rechazado', 'rejected'):
+                doc.state_tributacion = estado_m_h
+                doc.fname_xml_respuesta_tributacion = 'AHC_' + doc.number_electronic + '.xml'
+                doc.xml_respuesta_tributacion = response_json.get('respuesta-xml')
+                doc.state_email = 'fe_error'
+                _logger.error('E-INV CR - Email no enviado - factura rechazada')
+            elif estado_m_h == 'error':
+                doc.state_tributacion = estado_m_h
+                doc.state_email = 'fe_error'
             else:
-                doc.state_tributacion = 'error'
+                if doc.error_count > 10:
+                    doc.state_tributacion = 'error'
+                elif doc.error_count < 4:
+                    doc.error_count += 1
+                    doc.state_tributacion = 'procesando'
+                else:
+                    doc.error_count += 1
+                    doc.state_tributacion = ''
                 _logger.error(
-                    'E-INV CR - POS Order %s - x Number Electronic: %s formato incorrecto',
-                    doc.name, doc.number_electronic)
-        _logger.info('E-INV CR - Consulta Hacienda POS - Finalizad Exitosamente')
+                    'E-INV CR - Consulta Hacienda - POS Order no encontrada: %s', doc.number_electronic)
+        else:
+            doc.state_tributacion = 'error'
+            _logger.error(
+                'E-INV CR - POS Order %s - x Number Electronic: %s formato incorrecto',
+                doc.name, doc.number_electronic)
+        return True
+
+    def _cr_mail_accepted(self):
+        doc = self
+        if doc.partner_id and doc.partner_id.email:
+            email_template = self.env.ref('cr_electronic_invoice_pos.email_template_pos_invoice', False)
+            attachment = self.env['ir.attachment'].search([
+                ('res_model', '=', 'pos.order'),
+                ('res_id', '=', doc.id),
+                ('res_field', '=', 'xml_comprobante')
+                ], limit=1)
+            attachment.name = doc.fname_xml_comprobante
+            # attachment.datas_fname = doc.fname_xml_comprobante
+            attachment.mimetype = 'text/xml'
+            attachment_resp = self.env['ir.attachment'].search([
+                ('res_model', '=', 'pos.order'),
+                ('res_id', '=', doc.id),
+                ('res_field', '=', 'xml_respuesta_tributacion')
+                ], limit=1)
+            attachment_resp.name = doc.fname_xml_respuesta_tributacion
+            # attachment_resp.datas_fname = doc.fname_xml_respuesta_tributacion
+            attachment_resp.mimetype = 'text/xml'
+            email_template.attachment_ids = [
+                (6, 0, [attachment.id, attachment_resp.id])]
+            email_template.with_context(
+                type='binary',
+                default_type='binary').send_mail(
+                    doc.id,
+                    raise_exception=False,
+                    force_send=True)
+            email_template.attachment_ids = [(5, 0, 0)]
+            doc.state_email = 'sent'
+        else:
+            doc.state_email = 'no_email'
+            _logger.info('E-INV CR - Email no enviado - cliente no definido')
 
     def _reenviacorreos_pos(self, max_orders=1):
         pos_orders = self.env['pos.order'].search([
