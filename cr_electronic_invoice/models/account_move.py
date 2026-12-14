@@ -6,7 +6,7 @@ from collections import defaultdict
 from xml.sax.saxutils import escape
 import pytz
 from lxml import etree
-from odoo import models, fields, api, _
+from odoo import Command, models, fields, api, _
 from odoo.exceptions import UserError
 from odoo.tools.misc import get_lang
 from .qr_generator import GenerateQrCode
@@ -2096,7 +2096,7 @@ class AccountInvoiceElectronic(models.Model):
         self.ensure_one()
         code = REFERENCE_DOCUMENT_CODES.get(self.tipo_documento)
         if not code:
-            # The Point of Sale posts with _post, without action_post's «Incomplete reference data» check.
+            # cr_electronic_invoice_pos posts with _post, without action_post's «Incomplete reference data» check.
             _logger.warning("%s (voucher type %s) has no Hacienda reference document type: the note that reverses "
                             "it has no referenced document type and Hacienda will reject it", self.display_name,
                             self.tipo_documento)
@@ -2108,9 +2108,9 @@ class AccountInvoiceElectronic(models.Model):
     def _cr_refer_to_reversed_entry(self):
         """A customer credit note posted with action_post but made outside the reversal wizard (created from the
         backend, an import or another module) only knows the document it reverses (reversed_entry_id): it refers
-        to it, with what Hacienda reads in InformacionReferencia and nobody else set. It does not cover the Point
-        of Sale, which posts its invoices with _post: there cr_electronic_invoice_pos sets the reference when it
-        creates the note (pos.order._cr_refund_reference). The referenced
+        to it, with what Hacienda reads in InformacionReferencia and nobody else set. It does not cover the Point of
+        Sale of cr_electronic_invoice_pos, which posts its invoices with _post and sets the reference when it
+        creates the note (pos.order._cr_refund_reference); cr_pos_einvoice posts them with action_post. The referenced
         document type follows the reversed document (FE 01, TE 04...); the reference code is 01 «Anula
         Documento de Referencia» when the note reverses its whole amount, else 02 «Corrige monto». Whatever the
         wizard, the user or another module already set is kept."""
@@ -2483,6 +2483,8 @@ class AccountInvoiceElectronic(models.Model):
                 'product_id': product.id,
                 'price_unit': -iva_devuelto,
                 'quantity': 1,
+                # it gives VAT back: it must not be taxed by the account's or the company's default tax
+                'tax_ids': [Command.clear()],
             }
             if product.property_account_income_id:
                 vals['account_id'] = product.property_account_income_id.id

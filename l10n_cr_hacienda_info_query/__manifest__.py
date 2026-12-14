@@ -1,6 +1,6 @@
 {
     "name": "Consultar Información de Clientes en Hacienda Costa Rica",
-    "version": '19.0.1.1.0',
+    "version": '19.0.1.1.2',
     "author": "Odoo Community Association (OCA), Odoo CR, Factura Sempai, FSS Solutions",
     "license": 'LGPL-3',
     "website": "https://github.com/odoocr/l10n_cr",

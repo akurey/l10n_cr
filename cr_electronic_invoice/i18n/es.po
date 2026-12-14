@@ -4223,3 +4223,39 @@ msgid ""
 msgstr ""
 "La línea \"%s\" trae un código de descuento de más: una línea del comprobante "
 "electrónico admite como máximo 5 descuentos."
+
+#. module: cr_electronic_invoice
+#: model_terms:ir.ui.view,arch_db:cr_electronic_invoice.view_product_kanban_price_with_tax
+msgid "<span class=\"text-muted\">VAT included</span>"
+msgstr "<span class=\"text-muted\">IVA incluido</span>"
+
+#. module: cr_electronic_invoice
+#: model:ir.model.fields,field_description:cr_electronic_invoice.field_product_combo__cr_show_price_with_tax
+#: model:ir.model.fields,field_description:cr_electronic_invoice.field_product_product__cr_show_price_with_tax
+#: model:ir.model.fields,field_description:cr_electronic_invoice.field_product_template__cr_show_price_with_tax
+msgid "Show Price with VAT"
+msgstr "Mostrar el precio con IVA"
+
+#. module: cr_electronic_invoice
+#: model:ir.model.fields,field_description:cr_electronic_invoice.field_product_combo_item__cr_extra_price_incl_tax
+msgid "Extra Price (VAT included)"
+msgstr "Precio extra (IVA incluido)"
+
+#. module: cr_electronic_invoice
+#: model:ir.model.fields,field_description:cr_electronic_invoice.field_product_product__cr_price_with_tax
+#: model:ir.model.fields,field_description:cr_electronic_invoice.field_product_template__cr_price_with_tax
+msgid "Price with VAT"
+msgstr "Precio con IVA"
+
+#. module: cr_electronic_invoice
+#: model:ir.model.fields,help:cr_electronic_invoice.field_product_product__cr_price_with_tax
+#: model:ir.model.fields,help:cr_electronic_invoice.field_product_template__cr_price_with_tax
+msgid ""
+"Sale price as the customer pays it, with VAT. Write it here and the price "
+"without VAT is calculated."
+msgstr "Precio de venta como lo paga el cliente, con IVA. Escribilo aquí y el precio sin IVA se calcula solo."
+
+#. module: cr_electronic_invoice
+#: model:ir.model.fields,help:cr_electronic_invoice.field_product_combo_item__cr_extra_price_incl_tax
+msgid "What choosing this option adds for the customer, with VAT."
+msgstr "Lo que suma para el cliente escoger esta opción, con IVA."

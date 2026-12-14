@@ -29,5 +29,8 @@ from . import test_negative_lines
 from . import test_ticket_note
 from . import test_offline_sale
 from . import test_economic_activity
+from . import test_hacienda_lookup
 from . import test_standard_iva_codes
 from . import test_qa_t004295_exchange_rate_reversal
+from . import test_fiscal_positions
+from . import test_price_with_tax

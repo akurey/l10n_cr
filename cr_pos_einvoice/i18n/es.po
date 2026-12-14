@@ -1,0 +1,149 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: Odoo Server 19.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: es\n"
+
+#. module: cr_pos_einvoice
+#: model:ir.model.fields,field_description:cr_pos_einvoice.field_pos_payment_method__cr_payment_method_id
+msgid "Hacienda Payment Method"
+msgstr "Medio de pago para Hacienda"
+
+#. module: cr_pos_einvoice
+#: model:ir.model.fields,help:cr_pos_einvoice.field_pos_payment_method__cr_payment_method_id
+msgid "How electronic documents report this payment. Left empty: cash for a cash journal, card for a payment terminal, bank transfer otherwise."
+msgstr "Cómo reportan este pago los comprobantes electrónicos. Vacío: efectivo si el diario es de efectivo, tarjeta si usa datáfono integrado, transferencia en los demás."
+
+#. module: cr_pos_einvoice
+#: model:ir.model.fields,field_description:cr_pos_einvoice.field_pos_order__cr_auto_ticket
+msgid "Cr Auto Ticket"
+msgstr "Tiquete automático"
+
+#. module: cr_pos_einvoice
+#: model:ir.model.fields,field_description:cr_pos_einvoice.field_pos_order__cr_ticket_error
+msgid "Missing electronic document"
+msgstr "Falta el comprobante electrónico"
+
+#. module: cr_pos_einvoice
+#: model_terms:ir.ui.view,arch_db:cr_pos_einvoice.view_pos_order_filter
+msgid "Without electronic document"
+msgstr "Sin comprobante electrónico"
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/pos_order.py:0
+msgid "A return and a new sale in the same order cannot be documented: the return needs its own credit note."
+msgstr "Una devolución y una venta nueva en la misma orden no se pueden documentar: la devolución necesita su propia nota de crédito."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/pos_order.py:0
+msgid "This sale has no electronic document: %s"
+msgstr "Esta venta no tiene comprobante electrónico: %s"
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/res_partner.py:0
+msgid "The point of sale needs this contact for the sales without a customer."
+msgstr "El punto de venta necesita este contacto para las ventas sin cliente."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/res_partner.py:0
+msgid "The contact of the sales without a customer has no identification and no email."
+msgstr "El contacto de las ventas sin cliente no lleva identificación ni correo."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/res_partner.py:0
+msgid "No answer from Hacienda"
+msgstr "Hacienda no respondió"
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/res_partner.py:0
+msgid "Hacienda did not answer or does not know this number. Check the name and the identification type, and continue with the sale."
+msgstr "Hacienda no respondió o no conoce ese número. Revise el nombre y el tipo de identificación, y siga con la venta."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/account_move.py:0
+msgid "The sale this note returns has no electronic document: the note is not sent to Hacienda."
+msgstr "La venta que devuelve esta nota no tiene comprobante electrónico: la nota no se envía a Hacienda."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/account_move.py:0
+msgid "The journal %(journal)s has no electronic sequence for this document: it is not sent to Hacienda."
+msgstr "El diario %(journal)s no tiene secuencia electrónica para este comprobante: no se envía a Hacienda."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/account_move.py:0
+msgid "%(customer)s has a tax ID without identification type: an electronic ticket was issued instead of an invoice."
+msgstr "%(customer)s tiene identificación sin tipo: se emitió un tiquete electrónico en lugar de una factura."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/account_move.py:0
+msgid "This note is not linked to the sale it returns, so it is not sent to Hacienda: if that sale has an electronic document, issue the credit note from its invoice."
+msgstr "Esta nota no está ligada a la venta que devuelve, por lo que no se envía a Hacienda: si esa venta tiene comprobante electrónico, emití la nota de crédito desde su factura."
+
+#. module: cr_pos_einvoice
+#: model:account.payment.term,name:cr_pos_einvoice.payment_term_on_account
+msgid "8 days (point of sale on account)"
+msgstr "8 días (venta a cuenta en el punto de venta)"
+
+#. module: cr_pos_einvoice
+#: model:ir.model.fields,field_description:cr_pos_einvoice.field_pos_payment_method__cr_unique_reference
+msgid "Unique Reference Required"
+msgstr "Exige referencia única"
+
+#. module: cr_pos_einvoice
+#: model:ir.model.fields,help:cr_pos_einvoice.field_pos_payment_method__cr_unique_reference
+msgid "The till asks for the reference number of each payment and refuses one that already paid another sale. Set for SINPE Móvil; enable it for transfers as well if wanted."
+msgstr "La caja pide el número de referencia de cada pago y rechaza uno que ya pagó otra venta. Activo para SINPE Móvil; se puede activar también para transferencias."
+
+#. module: cr_pos_einvoice
+#. odoo-javascript
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/pos_payment.py:0
+#: code:addons/cr_pos_einvoice/static/src/app/payment_reference.js:0
+msgid "The reference %(reference)s already paid %(order)s."
+msgstr "La referencia %(reference)s ya pagó %(order)s."
+
+#. module: cr_pos_einvoice
+#. odoo-javascript
+#: code:addons/cr_pos_einvoice/static/src/app/payment_reference.js:0
+msgid "Reference number of the %s payment"
+msgstr "Número de referencia del pago con %s"
+
+#. module: cr_pos_einvoice
+#. odoo-javascript
+#: code:addons/cr_pos_einvoice/static/src/app/payment_reference.js:0
+msgid "The reference cannot be checked"
+msgstr "No se puede comprobar la referencia"
+
+#. module: cr_pos_einvoice
+#. odoo-javascript
+#: code:addons/cr_pos_einvoice/static/src/app/payment_reference.js:0
+msgid "Try again with a connection, or charge with another payment method."
+msgstr "Intentá de nuevo con conexión, o cobrá con otro medio de pago."
+
+#. module: cr_pos_einvoice
+#. odoo-javascript
+#: code:addons/cr_pos_einvoice/static/src/app/payment_reference.js:0
+msgid "Reference already used"
+msgstr "Referencia ya usada"
+
+#. module: cr_pos_einvoice
+#. odoo-javascript
+#: code:addons/cr_pos_einvoice/static/src/app/payment_reference.js:0
+msgid "The reference %s is on two payments of this sale."
+msgstr "La referencia %s está en dos pagos de esta venta."
+
+#. module: cr_pos_einvoice
+#. odoo-python
+#: code:addons/cr_pos_einvoice/models/pos_payment.py:0
+msgid "%s Check both payments in the bank."
+msgstr "%s Revisá los dos pagos en el banco."

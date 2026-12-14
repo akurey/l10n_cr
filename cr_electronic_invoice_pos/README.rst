@@ -40,6 +40,14 @@ Más información en: https://www.hacienda.go.cr/ATV/ComprobanteElectronico/frmA
 Changelog
 =========
 
+19.0.1.0.3
+~~~~~~~~~~
+
+* A return made on the standard Point of Sale of a sale with a key is its credit note: it refers to the sale
+  (01 when the whole sale is given back, else 06), also when the return is invoiced, unless the invoice of the
+  sale is electronic. The note of an invoice goes to the customer of that invoice.
+* A note whose sale has no key is marked with an error instead of stopping the sending of the others.
+
 11.0.1.0.0 (2018-11-01)
 ~~~~~~~~~~~~~~~~~~~~~~~
 
