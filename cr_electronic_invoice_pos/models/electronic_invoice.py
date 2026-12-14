@@ -12,6 +12,9 @@ lock = Lock()
 
 _logger = logging.getLogger(__name__)
 
+# what Hacienda answered or was never asked: it does not have the sale under that key
+NOT_DECLARED_STATES = ('rechazado', 'rejected', 'no_aplica')
+
 
 class AccountJournal(models.Model):
     _inherit = 'account.journal'
@@ -227,6 +230,16 @@ class PosOrder(models.Model):
             order.sequence = order.number_electronic[21:41]
         return result
 
+    def _cr_declared_document(self):
+        """Where the key Hacienda knows this sale by is: the order or, when Hacienda rejected that one, its invoice
+        confirmed again under a key of its own."""
+        self.ensure_one()
+        invoice = self.account_move
+        if (self.state_tributacion in NOT_DECLARED_STATES and len(invoice.number_electronic or '') == 50
+                and invoice.state_tributacion not in NOT_DECLARED_STATES):
+            return invoice
+        return self
+
     def _cr_refer_return_to_sale(self):
         """A return made on the standard till only links the sale through its lines. When that sale has a key, the
         return is its credit note: 01 «Anula documento de referencia» if it gives the whole sale back, else 06
@@ -235,10 +248,12 @@ class PosOrder(models.Model):
         credit note. Returns whether the order is now a credit note, which takes its key once paid."""
         self.ensure_one()
         sale = self.refunded_order_id
-        if (self.pos_order_id or self.number_electronic or len(sale.number_electronic or '') != 50
-                or sale.state_tributacion in ('rechazado', 'rejected', 'no_aplica')
+        document = sale and sale._cr_declared_document()
+        if (self.pos_order_id or self.number_electronic or not document
+                or len(document.number_electronic or '') != 50
+                or document.state_tributacion in NOT_DECLARED_STATES
                 # the point of sale posts its invoices without a key, unless another module makes them electronic
-                or self.to_invoice and sale.account_move.number_electronic
+                or self.to_invoice and document == sale and sale.account_move.number_electronic
                 or self.currency_id.compare_amounts(self.amount_total, 0) >= 0
                 or any(line.qty > 0 or line.refunded_orderline_id.order_id != sale for line in self.lines)):
             return False
@@ -247,8 +262,8 @@ class PosOrder(models.Model):
             'cr_electronic_invoice.ReferenceCode_1' if whole else 'cr_electronic_invoice.ReferenceCode_6')
         vals = {'pos_order_id': sale.id, 'reference_code_id': code.id, 'tipo_documento': 'NC'}
         # the note of an invoice goes to the customer of that invoice, whoever the till says
-        if sale.number_electronic[29:31] == '01' and sale.partner_id:
-            vals['partner_id'] = sale.partner_id.id
+        if document.number_electronic[29:31] == '01' and document.partner_id:
+            vals['partner_id'] = document.partner_id.id
         self.write(vals)
         return True
 
@@ -530,7 +545,8 @@ class PosOrder(models.Model):
                             doc.number_electronic)
                         continue
                 else:
-                    if len(doc.pos_order_id.number_electronic or '') != 50:
+                    referred = doc.pos_order_id._cr_declared_document()
+                    if len(referred.number_electronic or '') != 50:
                         # one document that cannot be made does not stop the others
                         doc.state_tributacion = 'error'
                         doc.message_post(subject=_('Error'), body=_('The sale this note returns has no key.'))
@@ -544,14 +560,13 @@ class PosOrder(models.Model):
                         # razon_referencia = 'Reemplaza Factura'
                     else:
                         doc.tipo_documento = 'NC'
-                        numero_documento_referencia = doc.pos_order_id.number_electronic
                         razon_referencia = 'nota credito'
 
-                    tipo_documento_referencia = doc.pos_order_id.number_electronic[29:31]
-                    numero_documento_referencia = doc.pos_order_id.number_electronic
+                    tipo_documento_referencia = referred.number_electronic[29:31]
+                    numero_documento_referencia = referred.number_electronic
                     # a sale that has not been sent has no issue date yet: the one of its key
                     key = numero_documento_referencia
-                    fecha_emision_referencia = doc.pos_order_id.date_issuance or (
+                    fecha_emision_referencia = referred.date_issuance or (
                         f'20{key[7:9]}-{key[5:7]}-{key[3:5]}T00:00:00-06:00')
                     codigo_referencia = doc.reference_code_id.code
                 sale_conditions = '01'  # Contado !!   doc.sale_conditions_id.sequence,
