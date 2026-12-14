@@ -12,6 +12,7 @@ from lxml import etree
 from odoo import Command, fields
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 from odoo.addons.cr_electronic_invoice.models import api_facturae
+from odoo.exceptions import UserError
 from odoo.tests import tagged
 from odoo.tools.misc import file_path
 
@@ -103,6 +104,52 @@ class TestReturnNote(AccountTestInvoicingCommon):
         self.assertEqual(invoice.state, 'posted')
         self.assertFalse(invoice.number_electronic, "the document of the sale is the order's")
         self.assertTrue(invoice.message_ids.filtered(lambda m: order.name in (m.body or '')))
+
+    def _invoiced_sale(self):
+        """A sale with its invoice: the document Hacienda gets is the one of the order."""
+        self.company_data['default_journal_sale'].NC_sequence_id = self.env['ir.sequence'].create(
+            {'name': "NC de prueba", 'padding': 10})
+        order = self._sell(2, self.customer, to_invoice=True)
+        order._generate_pos_order_invoice()
+        self.assertTrue(order.number_electronic)
+        return order
+
+    def _reversal(self, invoice):
+        return self.env['account.move.reversal'].with_context(
+            active_model='account.move', active_ids=invoice.ids).create({
+                'journal_id': invoice.journal_id.id,
+                'reference_code_id': self.env['reference.code'].search([('code', '=', '01')], limit=1).id,
+                'reference_document_id': self.env['reference.document'].search([('code', '=', '01')], limit=1).id})
+
+    def test_no_credit_note_by_hand_for_an_invoice_of_the_till(self):
+        order = self._invoiced_sale()
+        wizard = self._reversal(order.account_move)
+        note = self.env['account.move'].browse(wizard.refund_moves()['res_id'])
+        with self.assertRaisesRegex(UserError, order.name):
+            note.action_post()
+        with self.assertRaisesRegex(UserError, order.name):
+            note._post()
+
+    def test_no_reverse_and_modify_of_an_invoice_of_the_till(self):
+        order = self._invoiced_sale()
+        with self.assertRaisesRegex(UserError, order.name):
+            self._reversal(order.account_move).modify_moves()
+
+    def test_the_till_returns_an_invoiced_sale(self):
+        sale = self._invoiced_sale()
+        sale.session_id.state = 'opened'
+        note = self._sell(-2, partner=self.customer, refunded=sale, to_invoice=True)
+        note._generate_pos_order_invoice()
+        self.assertEqual((note.tipo_documento, note.pos_order_id), ('NC', sale))
+        self.assertEqual(note.account_move.state, 'posted')
+
+    def test_a_rejected_sale_is_reversed_from_its_invoice(self):
+        order = self._invoiced_sale()
+        order.state_tributacion = 'rechazado'
+        wizard = self._reversal(order.account_move)
+        note = self.env['account.move'].browse(wizard.refund_moves()['res_id'])
+        note.action_post()
+        self.assertEqual(note.state, 'posted')
 
     def _send(self):
         """The till's cron, with Hacienda's answer faked."""
