@@ -3,7 +3,7 @@ from uuid import uuid4
 from odoo import Command, fields
 from odoo.addons.cr_electronic_invoice.models import api_facturae
 from odoo.exceptions import UserError, ValidationError
-from odoo.tests import tagged
+from odoo.tests import new_test_user, tagged
 
 from .common import PosEinvoiceCommon
 
@@ -61,7 +61,8 @@ class TestPosEinvoice(PosEinvoiceCommon):
         self.assertEqual(invoice.state, 'posted')
         self.assertFalse(invoice.number_electronic)
 
-    def _sync(self, quantity=1, partner=False, refunded=None, to_invoice=False, method=None, reference=False):
+    def _sync(self, quantity=1, partner=False, refunded=None, to_invoice=False, method=None, reference=False,
+              user=None):
         """A paid order as the till sends it, at once or when the signal comes back."""
         total = 1000 * quantity
         if not self.config.current_session_id:
@@ -81,7 +82,7 @@ class TestPosEinvoice(PosEinvoiceCommon):
                                             'payment_ref_no': reference})]}
         with patch.object(api_facturae, 'get_token_hacienda',
                           side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
-            self.env['pos.order'].sync_from_ui([data])
+            self.env['pos.order'].with_user(user or self.env.user).sync_from_ui([data])
         return self.env['pos.order'].search([('uuid', '=', uid)])
 
     def _sinpe(self, name="SINPE de prueba"):
@@ -409,6 +410,29 @@ class TestPosEinvoice(PosEinvoiceCommon):
         xml = self._signed_xml(invoice, 'TiqueteElectronico_V4.4.xsd')
         self.assertEqual(self._text(xml, 'CondicionVenta'), '02')
         self.assertEqual(self._text(xml, 'PlazoCredito'), '8')
+
+    def test_a_cashier_without_accounting_access_sells(self):
+        """The catalogs of Hacienda are readable by accounting only: the till needs none of that."""
+        cashier = new_test_user(
+            self.env, 'cajero_de_prueba', groups='base.group_user,point_of_sale.group_pos_user',
+            company_id=self.company_data['company'].id,
+            company_ids=[Command.set(self.company_data['company'].ids)])
+        term = self.env.ref('cr_pos_einvoice.payment_term_on_account').copy({'name': "Crédito de prueba"})
+        term.line_ids.nb_days = 15
+        self.customer.property_payment_term_id = term
+        self.env.flush_all()
+        self.env.invalidate_all()  # nothing the test user read is left for the cashier
+        for to_invoice, xsd in ((False, 'TiqueteElectronico_V4.4.xsd'), (True, 'FacturaElectronica_V4.4.xsd')):
+            order = self._sync(partner=self.customer, method=self.on_account, to_invoice=to_invoice, user=cashier)
+            self.assertFalse(order.cr_ticket_error)
+            xml = self._signed_xml(order.account_move, xsd)
+            self.assertEqual(self._text(xml, 'CondicionVenta'), '02')
+            self.assertEqual(self._text(xml, 'PlazoCredito'), '15')
+        sale = self._sync(partner=self.customer, user=cashier)
+        self.assertFalse(sale.cr_ticket_error)
+        refund = self._sync(quantity=-1, partner=self.customer, refunded=sale, user=cashier)
+        self.assertFalse(refund.cr_ticket_error)
+        self.assertEqual(refund.account_move.tipo_documento, 'NC')
 
     def _payment_term(self, days):
         line = {'value': 'percent', 'value_amount': 100, 'nb_days': days}
