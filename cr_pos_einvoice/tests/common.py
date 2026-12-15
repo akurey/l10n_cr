@@ -30,7 +30,18 @@ def test_certificate():
         b'prueba', key, cert, None, serialization.BestAvailableEncryption(PIN.encode())))
 
 
+def skip_when_till_rules_replaced(env, standard_rules=True):
+    """These tests describe the document rules of the standard till (an order marked `to_invoice` asks for an
+    invoice, any payment reference is taken). A module that replaces those rules marks the model with
+    `_cr_pos_einvoice_standard_rules = False` and tests its own rules with a subclass that sets
+    `standard_rules = False`."""
+    replaced = not getattr(env['pos.order'], '_cr_pos_einvoice_standard_rules', True)
+    if standard_rules and replaced:
+        raise SkipTest("another module replaces the document rules of the till; it tests its own")
+
+
 class PosEinvoiceCommon(AccountTestInvoicingCommon):
+    standard_rules = True  # False in a subclass that tests the rules of a module that replaces them
 
     @classmethod
     @AccountTestInvoicingCommon.setup_country('cr')
@@ -38,6 +49,7 @@ class PosEinvoiceCommon(AccountTestInvoicingCommon):
         super().setUpClass()
         if 'number_electronic' in cls.env['pos.order']._fields:
             raise SkipTest("cr_electronic_invoice_pos numbers the sales of the point of sale")
+        skip_when_till_rules_replaced(cls.env, cls.standard_rules)
         cls.env.user.group_ids |= cls.env.ref('point_of_sale.group_pos_manager')
         cr = cls.env.ref('base.cr')
         company = cls.company_data['company']
@@ -88,6 +100,14 @@ class PosEinvoiceCommon(AccountTestInvoicingCommon):
             'type': 'service', 'taxes_id': [Command.set(reduced.ids)], 'list_price': 1000,
             'iva_devuelto_tarjeta': True})
 
+    def _till_values(self, to_invoice):
+        """What else the till of a module that replaces the standard rules sends with an order."""
+        return {}
+
+    def _till_reference(self, method):
+        """The reference a module that replaces the standard rules asks of the payment (the standard till takes none)."""
+        return False
+
     def _sell(self, quantity=1, partner=False, refunded=None, to_invoice=True, payments=None, product=None):
         """A paid order as the till leaves it; nothing reaches Hacienda."""
         total = 1000 * quantity
@@ -103,9 +123,10 @@ class PosEinvoiceCommon(AccountTestInvoicingCommon):
         order = self.env['pos.order'].create({
             'session_id': self.config.current_session_id.id, 'partner_id': (partner or self.walk_in).id, 'lines': [Command.create(line)],
             'to_invoice': to_invoice, 'amount_total': total, 'amount_paid': 0, 'amount_return': 0,
-            'amount_tax': total - line['price_subtotal']})
+            'amount_tax': total - line['price_subtotal'], **self._till_values(to_invoice)})
         for method, amount in payments or [(self.cash, total)]:
-            order.add_payment({'pos_order_id': order.id, 'amount': amount, 'payment_method_id': method.id})
+            order.add_payment({'pos_order_id': order.id, 'amount': amount, 'payment_method_id': method.id,
+                               'payment_ref_no': self._till_reference(method)})
         order.action_pos_order_paid()
         if to_invoice:
             self._invoice_without_hacienda(order)

@@ -4,11 +4,17 @@ from odoo import Command, api
 from odoo.addons.account.tests.common import AccountTestInvoicingHttpCommon
 from odoo.tests import tagged
 
+from .common import skip_when_till_rules_replaced
+
 
 @tagged('post_install', '-at_install')
 class TestPosPaymentReferenceTour(AccountTestInvoicingHttpCommon):
     """The till on a phone asks for the SINPE reference and refuses a repeated one."""
     touch_enabled = True
+
+    def setUp(self):
+        super().setUp()
+        skip_when_till_rules_replaced(self.env)
 
     def _run_tour(self, size):
         self.browser_size = size

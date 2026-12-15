@@ -88,9 +88,9 @@ class TestPosEinvoice(PosEinvoiceCommon):
             'uuid': uid, 'name': uid, 'session_id': self.config.current_session_id.id, 'state': 'paid',
             'partner_id': partner and partner.id, 'to_invoice': to_invoice, 'date_order': date_order or fields.Datetime.now(),
             'amount_total': total, 'amount_paid': total, 'amount_return': 0,
-            'amount_tax': total - line['price_subtotal'], 'lines': [Command.create(line)],
+            'amount_tax': total - line['price_subtotal'], 'lines': [Command.create(line)], **self._till_values(to_invoice),
             'payment_ids': [Command.create({'amount': total, 'payment_method_id': (method or self.cash).id,
-                                            'payment_ref_no': reference})]}
+                                            'payment_ref_no': reference or self._till_reference(method or self.cash)})]}
         with patch.object(api_facturae, 'get_token_hacienda',
                           side_effect=api_facturae.HaciendaUnavailable('not sent in a test')):
             till = self.env['pos.order'] if orders is None else orders
