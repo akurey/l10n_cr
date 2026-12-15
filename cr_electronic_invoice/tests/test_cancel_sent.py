@@ -92,6 +92,39 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
         return move
 
     @mute_logger(LOGGER)
+    def test_MIG_151_invalid_signature_is_compared_as_a_whole_state(self):
+        """The check of the invoices (cron): 'firma_invalida' is one state, a part of the word is not it, and
+        an answer without state does not fail the run."""
+        move = self._sent('5')
+        # the cron looks at every invoice waiting in the database: only this one stays waiting (the test
+        # transaction is rolled back)
+        self.env['account.move'].search([('id', '!=', move.id), ('state_tributacion', 'in', ('recibido', 'procesando', 'ne'))]
+                                        ).write({'state_tributacion': 'error'})
+
+        def check(answer):
+            with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
+                    patch.object(api_facturae, 'consulta_clave', return_value=answer):
+                # no limit: the cron orders by last check, so a database with many invoices waiting would
+                # leave this one out of the second run
+                self.env['account.move']._check_hacienda_for_invoices_company(move.company_id, max_invoices=10 ** 6)
+
+        check({'status': 200, 'ind-estado': 'firma_invalida'})
+        self.assertEqual((move.state_tributacion, move.error_count), ('procesando', 1))
+        check({'status': 200})
+        self.assertEqual((move.state_tributacion, move.error_count), ('procesando', 1), "no state: it waits")
+        # With the errors past the limit the 'firma_invalida' answer closes the document with the answer of
+        # Hacienda: 'firma' alone, a part of the word, must not
+        move.error_count = 11
+        with patch.object(api_facturae, 'store_hacienda_answer') as store:
+            check({'status': 200, 'ind-estado': 'firma'})
+            store.assert_not_called()
+            self.assertNotEqual(move.state_email, 'fe_error', "a part of the word is not 'firma_invalida'")
+            move.write({'state_tributacion': 'procesando', 'error_count': 11})
+            check({'status': 200, 'ind-estado': 'firma_invalida'})
+            store.assert_called_once()
+            self.assertEqual(move.state_email, 'fe_error')
+
+    @mute_logger(LOGGER)
     def test_a_refused_or_failed_query_changes_nothing(self):
         move = self._sent('7')
         with patch.object(api_facturae, 'consulta_clave', return_value={'status': 400, 'ind-estado': 'error'}):

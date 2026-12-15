@@ -1111,7 +1111,7 @@ class AccountInvoiceElectronic(models.Model):
                                     i.id, raise_exception=False, force_send=True,
                                     email_values={'attachment_ids': [(4, attach_copy.id), (4, attach_resp_copy.id)]})
 
-                elif estado_m_h in ('firma_invalida'):
+                elif estado_m_h == 'firma_invalida':
                     if i.error_count > 10:
                         api_facturae.store_hacienda_answer(i, response_json.get('respuesta-xml'))
                         i.state_email = 'fe_error'

@@ -123,3 +123,30 @@ class TestStandardTill(TransactionCase):
         """The POS called a builder that does not exist."""
         from odoo.addons.cr_electronic_invoice.models import api_facturae
         self.assertTrue(callable(api_facturae.gen_xml_v4_4))
+
+    def test_MIG_151_hacienda_answer_without_state_keeps_the_order_and_a_part_of_a_state_is_not_the_state(self):
+        """The check of the paid orders: an answer with no "ind-estado" does not fail the run, and "firma" is
+        not "firma_invalida"."""
+        from odoo.addons.cr_electronic_invoice.models import api_facturae
+        key = '50626112600310112345600400001010000000007100000007'
+        order = self._order(state='paid', number_electronic=key, state_tributacion='procesando')
+        other = self._order(state='paid', number_electronic=key[:30] + '8' + key[31:],
+                           state_tributacion='procesando')
+        # (create() gives a new key to an order whose consecutive, characters 21 to 41, is already taken)
+        self.assertEqual(len(other.number_electronic), 50)
+        orders = order | other
+        # the check looks at every order waiting in the database: only these two stay waiting (the test
+        # transaction is rolled back), so rows that are not the test's cannot change what it measures
+        self.env['pos.order'].search([('id', 'not in', orders.ids),
+                                      ('state_tributacion', 'in', ('recibido', 'procesando'))]
+                                     ).write({'state_tributacion': 'error'})
+        with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
+                patch.object(api_facturae, 'consulta_clave', return_value={'status': 200}):
+            self.env['pos.order']._consultahacienda_pos(max_orders=10 ** 6)
+        self.assertEqual(orders.mapped('state_tributacion'), ['procesando', 'procesando'])
+        self.assertEqual(orders.mapped('error_count'), [0, 0])
+        with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
+                patch.object(api_facturae, 'consulta_clave', return_value={'status': 200, 'ind-estado': 'firma_invalida'}):
+            self.env['pos.order']._consultahacienda_pos(max_orders=10 ** 6)
+        self.assertEqual(orders.mapped('error_count'), [1, 1])
+        self.assertEqual(orders.mapped('state_tributacion'), ['procesando', 'procesando'])
