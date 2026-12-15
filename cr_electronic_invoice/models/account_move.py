@@ -613,7 +613,19 @@ class AccountInvoiceElectronic(models.Model):
                                                                          'datas': self.xml_respuesta_tributacion,
                                                                          'res_name': fname_xml_respuesta_tributacion,
                                                                          'mimetype': 'text/xml'})
-                    email_template.attachment_ids = [(6, 0, [attach_copy.id, attach_resp_copy.id])]
+                    attachment_ids = [attach_copy.id, attach_resp_copy.id]
+                    # T004299: the customer's own PO, if one was attached to the invoice - see the
+                    # same block in _check_hacienda_for_invoices_company for why this is looked up
+                    # by res_field name instead of referencing akcr's field directly.
+                    if self.move_type == 'out_invoice':
+                        po_attachment = self.env['ir.attachment'].sudo().search([
+                            ('res_model', '=', 'account.move'),
+                            ('res_id', '=', self.id),
+                            ('res_field', '=', 'customer_po_attachment'),
+                        ], limit=1)
+                        if po_attachment:
+                            attachment_ids.append(po_attachment.copy().id)
+                    email_template.attachment_ids = [(6, 0, attachment_ids)]
                     email_template.with_context(type='binary',
                                                 default_type='binary').send_mail(self.id,
                                                                                  raise_exception=False,
@@ -676,8 +688,20 @@ class AccountInvoiceElectronic(models.Model):
                                                                          'datas': self.xml_respuesta_tributacion,
                                                                          'res_name': fname_xml_respuesta_tributacion,
                                                                          'mimetype': 'text/xml'})
+                    attachment_ids = [attach_copy.id, attach_resp_copy.id]
+                    # T004299: the customer's own PO, if one was attached to the invoice - see the
+                    # same block in _check_hacienda_for_invoices_company for why this is looked up
+                    # by res_field name instead of referencing akcr's field directly.
+                    if self.move_type == 'out_invoice':
+                        po_attachment = self.env['ir.attachment'].sudo().search([
+                            ('res_model', '=', self._name),
+                            ('res_id', '=', self.id),
+                            ('res_field', '=', 'customer_po_attachment'),
+                        ], limit=1)
+                        if po_attachment:
+                            attachment_ids.append(po_attachment.copy().id)
                     email_template.attachment_ids = [
-                        (6, 0, [attach_copy.id, attach_resp_copy.id])
+                        (6, 0, attachment_ids)
                     ]
                 else:
                     raise UserError(
@@ -1106,10 +1130,23 @@ class AccountInvoiceElectronic(models.Model):
 
                                 attach_copy = attachment.copy()
                                 attach_resp_copy = attachment_resp.copy()
+                                extra_attachment_commands = [(4, attach_copy.id), (4, attach_resp_copy.id)]
+                                # T004299: the customer's own PO, if the invoice has one attached
+                                # (akcr's account.move.customer_po_attachment - looked up by its
+                                # res_field name only, so this module keeps no Python dependency
+                                # on akcr). A copy, same reasoning as the two XMLs above.
+                                if i.move_type == 'out_invoice':
+                                    po_attachment = self.env['ir.attachment'].sudo().search([
+                                        ('res_model', '=', i._name),
+                                        ('res_id', '=', i.id),
+                                        ('res_field', '=', 'customer_po_attachment'),
+                                    ], limit=1)
+                                    if po_attachment:
+                                        extra_attachment_commands.append((4, po_attachment.copy().id))
                                 # The XMLs go with this e-mail only: the template is shared, so it is left untouched
                                 email_template.with_context(type='binary', default_type='binary').send_mail(
                                     i.id, raise_exception=False, force_send=True,
-                                    email_values={'attachment_ids': [(4, attach_copy.id), (4, attach_resp_copy.id)]})
+                                    email_values={'attachment_ids': extra_attachment_commands})
 
                 elif estado_m_h == 'firma_invalida':
                     if i.error_count > 10:
