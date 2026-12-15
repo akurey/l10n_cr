@@ -558,7 +558,7 @@ class PosOrder(models.Model):
                                                    '&', ('partner_id', '!=', False), ('partner_id.vat', '!=', False),
                                                    ('tipo_documento', 'in', ('TE', 'FE', 'NC')),
                                                    ('state_tributacion', '=', False)
-                                                   ], order="date_order", limit=max_orders)
+                                                   ], order="date_order, id", limit=max_orders)
         _logger.info('E-INV CR - Valida Hacienda - POS Orders to check: %s', len(pos_orders))
         unreachable = self.env['res.company']
         certificate_errors = {}
