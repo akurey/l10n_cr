@@ -45,6 +45,10 @@ class TestCheckoutEinvoice(TransactionCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.website = cls.env['website'].search([], limit=1)
+        # The module's defaults, whatever another installed module set on the companies.
+        (cls.env.company | cls.website.company_id).write({
+            'cr_einvoice_default_taxpayers': True, 'cr_einvoice_backend_orders': False,
+        })
         cls.user = cls.env['res.users'].create({
             'name': 'Juana', 'login': 'fe_juana', 'email': 'juana@example.com',
             'group_ids': [(6, 0, cls.env.ref('base.group_portal').ids)],
@@ -208,6 +212,27 @@ class TestCheckoutEinvoice(TransactionCase):
         self.assertNotIn('tipo_documento', backend._prepare_invoice())
         self.customer.export = True
         self.assertEqual(self.cart._prepare_invoice()['tipo_documento'], 'FEE')
+
+    def test_company_can_give_taxpayers_a_ticket_by_default(self):
+        with patch(LOOKUP, return_value=hacienda(activities=['523101'])):
+            self._submit(requested='1', identification_type='01', vat='112340567')
+        self.cart.company_id.cr_einvoice_default_taxpayers = False
+        self.assertTrue(self.cart.cr_einvoice_requested, "the customer's choice stays")
+        next_cart = self.cart.copy()
+        self.assertFalse(next_cart.cr_einvoice_requested)
+        self.assertEqual(next_cart._prepare_invoice()['tipo_documento'], 'TE')
+
+    def test_company_can_apply_the_choice_to_backend_orders(self):
+        backend = self.cart.copy({'website_id': False})
+        backend.company_id.cr_einvoice_backend_orders = True
+        self.assertEqual(backend._prepare_invoice()['tipo_documento'], 'TE')
+        with patch(LOOKUP, return_value=hacienda(activities=['523101'])):
+            self._submit(requested='1', identification_type='01', vat='112340567')
+        backend.cr_einvoice_requested = True
+        invoice_vals = backend._prepare_invoice()
+        self.assertEqual((invoice_vals['tipo_documento'], invoice_vals['partner_id']), ('FE', self.customer.id))
+        self.customer.export = True
+        self.assertNotIn('tipo_documento', backend._prepare_invoice())
 
     def test_nite_has_ten_digits(self):
         with patch(LOOKUP, return_value=hacienda(id_code='04', activities=['523101'])):
