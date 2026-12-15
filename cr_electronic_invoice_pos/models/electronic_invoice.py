@@ -326,6 +326,10 @@ class PosOrder(models.Model):
                     _logger.error(
                         'E-INV CR - Error inesperado en Consulta Hacienda - Abortando')
                     return
+                if not estado_m_h:
+                    # an answer without "ind-estado" says nothing about the order: it keeps its state for the next run
+                    _logger.warning('E-INV CR - Consulta Hacienda - answer without state for %s', doc.number_electronic)
+                    continue
                 if estado_m_h == 'aceptado':
                     doc.state_tributacion = estado_m_h
                     doc.fname_xml_respuesta_tributacion = 'AHC_' + doc.number_electronic + '.xml'
@@ -361,7 +365,7 @@ class PosOrder(models.Model):
                     else:
                         doc.state_email = 'no_email'
                         _logger.info('E-INV CR - Email no enviado - cliente no definido')
-                elif estado_m_h in ('firma_invalida'):
+                elif estado_m_h == 'firma_invalida':
                     if doc.error_count > 10:
                         doc.state_tributacion = estado_m_h
                         doc.fname_xml_respuesta_tributacion = 'AHC_' + doc.number_electronic + '.xml'

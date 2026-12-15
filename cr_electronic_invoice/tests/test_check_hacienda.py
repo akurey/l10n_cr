@@ -154,6 +154,16 @@ class TestCheckHacienda(TransactionCase):
         self.assertEqual(self.invoice.state_tributacion, 'aceptado')
         self.assertEqual(self._check_hacienda(), [], "not mailed a second time")
 
+    def test_MIG_151_invalid_signature_is_compared_as_a_whole_state(self):
+        """'firma_invalida' is one state: a part of the word is not it, and an answer without state does not fail."""
+        self._check_hacienda({'status': 200, 'ind-estado': 'firma_invalida'})
+        self.assertEqual((self.invoice.state_tributacion, self.invoice.error_count), ('procesando', 1))
+        self.invoice.state_tributacion = 'procesando'
+        self._check_hacienda({'status': 200, 'ind-estado': 'firma'})
+        self.assertEqual(self.invoice.error_count, 2, "a part of the word goes the way of an unknown state")
+        self._check_hacienda({'status': 400})
+        self.assertEqual(self.invoice.state_tributacion, 'procesando')
+
     def test_the_template_of_the_document_is_used(self):
         """The template _get_mail_template gives (a database may set its own), not always Odoo's invoice one."""
         own = self.env.ref('account.email_template_edi_invoice').copy({'name': 'Own invoice template'})
