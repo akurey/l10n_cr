@@ -2,27 +2,20 @@
 # 2019 por Ricardo Vong <rvong@indelsacr.com>
 # Based on Tobella's original Xades implementation
 
-import re
 from .tobella_xades.constants import NS_MAP, EtsiNS, MAP_HASHLIB
 from .tobella_xades import XAdESContext, PolicyId, template, constants
-import hashlib
 import xmlsig
 from base64 import b64encode
-from urllib import parse, request
 import logging
 import datetime
 import pytz
 import random
 from . import get_reversed_rdns_name
 
-__all__ = ['XAdESContext2', 'PolicyId2',
+__all__ = ['XAdESContext2', 'PolicyId2', 'POLICY_V44',
            'PolicyId2Exception', 'create_xades_epes_signature']
 
 logger = logging.getLogger(__name__)
-
-
-URL_ESCAPE_PATTERN = re.compile('[\r\n]')
-URL_HACIENDA_PATTERN = re.compile(r'.+\.hacienda\.go\.cr$')
 
 
 def create_xades_epes_signature(sign_date=datetime.datetime.now(pytz.timezone('UTC'))):
@@ -108,49 +101,58 @@ class XAdESContext2(XAdESContext):
         return signed_value is not None and len(signed_value.text) > 0
 
 
-def validate_hacienda_url(url):
-    """
-    Checks for malicious url to avoid surprises
-    :param url: text url
-    :return: the valid url if valid or None is invalid
-    """
-    url_unescaped = parse.unquote(url)
-    if URL_ESCAPE_PATTERN.search(url_unescaped):
-        return None
-    p = parse.urlparse(url_unescaped, allow_fragments=False)
-    if URL_HACIENDA_PATTERN.match(p.netloc) is None:
-        return None
-    return url
-
-
 class PolicyId2Exception(Exception):
     pass
 
 
+SHA1 = xmlsig.constants.TransformSha1
+SHA256 = xmlsig.constants.TransformSha256
+
+# Signature policy in force: Anexo 2 of the v4.4 electronic receipts resolution (MH-DGT-RES-0027-2024).
+# The identifier is the URL Hacienda serves the PDF from (note the hyphen in "xml-schemas"); its
+# SHA-256 is the one published in Anexo 2 and matches the PDF downloaded on 2026-12-15.
+POLICY_V44 = ('https://cdn.comprobanteselectronicos.go.cr/xml-schemas/Resoluci%C3%B3n_General_sobre_'
+              'disposiciones_t%C3%A9cnicas_comprobantes_electr%C3%B3nicos_para_efectos_tributarios.pdf')
+POLICY_V42 = ('https://www.hacienda.go.cr/ATV/ComprobanteElectronico/docs/esquemas/2016/v4.2/'
+              'ResolucionComprobantesElectronicosDGT-R-48-2016_4.2.pdf')
+POLICY_V4 = ('https://tribunet.hacienda.go.cr/docs/esquemas/2016/v4/'
+             'Resolucion%20Comprobantes%20Electronicos%20%20DGT-R-48-2016.pdf')
+
+
 class PolicyId2(PolicyId):
     check_strict = False
-    hash_method = xmlsig.constants.TransformSha1
-    # Theres is something wrong with Hacienda's hash for their policy document, so we need to use their
-    # previously generated value
+    # Digest of the signing certificate (CertDigest)
+    hash_method = SHA1
+    # Digest of each known policy document, by policy and algorithm. The first algorithm of a policy
+    # is the one used to sign with it. The digests are fixed here, never downloaded while signing:
+    # Hacienda's servers are not reliable enough to depend on them for every receipt.
     cache = {
-        'https://www.hacienda.go.cr/ATV/ComprobanteElectronico/docs/esquemas/2016/v4.2/'
-        'ResolucionComprobantesElectronicosDGT-R-48-2016_4.2.pdf': {
-            'http://www.w3.org/2000/09/xmldsig#sha1': 'E9/BBP0G1Z3JJQzOpwqpJuf7xdY=',
+        POLICY_V44: {
+            SHA256: 'DWxin1xWOeI8OuWQXazh4VjLWAaCLAA954em7DMh0h8=',
         },
-        'https://tribunet.hacienda.go.cr/docs/esquemas/2016/v4/'
-        'Resolucion%20Comprobantes%20Electronicos%20%20DGT-R-48-2016.pdf': {
+        POLICY_V42: {
+            SHA1: 'E9/BBP0G1Z3JJQzOpwqpJuf7xdY=',
+        },
+        POLICY_V4: {
             # 'V8lVVNGDCPen6VELRD1Ja8HARFk=',
-            'http://www.w3.org/2000/09/xmldsig#sha1': 'JyeDiicXk0QZL9hHKZW097BHnDo=',
+            SHA1: 'JyeDiicXk0QZL9hHKZW097BHnDo=',
         },
     }
 
+    @property
+    def policy_hash_method(self):
+        """Algorithm of the SigPolicyHash when signing with this policy."""
+        digests = self.cache.get(self.id)
+        if not digests:
+            raise PolicyId2Exception('Unknown signature policy: {}'.format(self.id))
+        return next(iter(digests))
+
     def calculate_policy_node(self, node, sign=False):
         if not (sign or self.check_strict):
-            # print('No policy check')
             return None
         if sign:
             remote = self.id
-            hash_method = self.hash_method
+            hash_method = self.policy_hash_method
             policy_id = xmlsig.utils.create_node(
                 'SignaturePolicyId', node, EtsiNS)
             identifier = xmlsig.utils.create_node(
@@ -163,43 +165,23 @@ class PolicyId2(PolicyId):
                 'SigPolicyHash', policy_id, EtsiNS)
             digest_method = xmlsig.utils.create_node(
                 'DigestMethod', digest, xmlsig.ns.DSigNs)
-            digest_method.set('Algorithm', self.hash_method)
+            digest_method.set('Algorithm', hash_method)
             digest_value = xmlsig.utils.create_node(
                 'DigestValue', digest, xmlsig.ns.DSigNs)
-        else:
-            policy_id = node.find('etsi:SignaturePolicyId', namespaces=NS_MAP)
-            identifier = policy_id.find('etsi:SigPolicyId', namespaces=NS_MAP)
-            remote = identifier.find('etsi:Identifier', namespaces=NS_MAP).text
-            hash_method = policy_id.find(
-                'etsi:SigPolicyHash/ds:DigestMethod', namespaces=NS_MAP).get('Algorithm')
-            doc_digest_data = policy_id.find(
-                'etsi:SigPolicyHash/ds:DigestValue', namespaces=NS_MAP).text
-            logger.debug('Doc hash[{}] Digest[{}]'.format(
-                hash_method, doc_digest_data))
-        # Break the transform function
-
-        if remote in self.cache and hash_method in self.cache[remote]:
-            # logger.debug('Found remote {} with algo {} in cache'.format(remote, hash_method))
-            digest_data = self.cache[remote][hash_method]
-            if sign:
-                digest_value.text = digest_data
-            else:
-                assert doc_digest_data == digest_data
-        else:
-            url = validate_hacienda_url(remote)
-            if url is None:
-                raise PolicyId2Exception('Invalid url')
-            digest_data = request.urlopen(url).read()  # remote.encode()
-            hash_calc = hashlib.new(
-                xmlsig.constants.TransformUsageDigestMethod[hash_method])
-            hash_calc.update(digest_data)
-            digest_data = b64encode(hash_calc.digest()).decode()
-            # logger.debug('New hash[{}] Digest[{}]'.format(hash_method, digest_data))
-            if sign:
-                digest_value.text = digest_data
-            else:
-                assert doc_digest_data == digest_data
-            self.cache.setdefault(remote, {})[remote] = digest_data
+            digest_value.text = self.cache[remote][hash_method]
+            return policy_id
+        policy_id = node.find('etsi:SignaturePolicyId', namespaces=NS_MAP)
+        identifier = policy_id.find('etsi:SigPolicyId', namespaces=NS_MAP)
+        remote = identifier.find('etsi:Identifier', namespaces=NS_MAP).text
+        hash_method = policy_id.find(
+            'etsi:SigPolicyHash/ds:DigestMethod', namespaces=NS_MAP).get('Algorithm')
+        doc_digest_data = policy_id.find(
+            'etsi:SigPolicyHash/ds:DigestValue', namespaces=NS_MAP).text
+        digest_data = self.cache.get(remote, {}).get(hash_method)
+        if digest_data is None:
+            raise PolicyId2Exception('Unknown signature policy: {} ({})'.format(remote, hash_method))
+        if doc_digest_data != digest_data:
+            raise PolicyId2Exception('Wrong digest for the signature policy {}'.format(remote))
         return policy_id
 
     def calculate_certificate(self, node, key_x509):
