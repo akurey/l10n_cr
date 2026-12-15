@@ -92,6 +92,24 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
         return move
 
     @mute_logger(LOGGER)
+    def test_MIG_151_invalid_signature_is_compared_as_a_whole_state(self):
+        """The check of the invoices (cron): 'firma_invalida' is one state, a part of the word is not it, and
+        an answer without state does not fail the run."""
+        move = self._sent('5')
+
+        def check(answer):
+            with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
+                    patch.object(api_facturae, 'consulta_clave', return_value=answer):
+                self.env['account.move']._check_hacienda_for_invoices_company(move.company_id, max_invoices=1000)
+
+        check({'status': 200, 'ind-estado': 'firma_invalida'})
+        self.assertEqual((move.state_tributacion, move.error_count), ('procesando', 1))
+        check({'status': 200, 'ind-estado': 'firma'})
+        self.assertEqual(move.error_count, 2, "a part of the word goes the way of an unknown state")
+        check({'status': 200})
+        self.assertEqual((move.state_tributacion, move.error_count), ('procesando', 2))
+
+    @mute_logger(LOGGER)
     def test_a_refused_or_failed_query_changes_nothing(self):
         move = self._sent('7')
         with patch.object(api_facturae, 'consulta_clave', return_value={'status': 400, 'ind-estado': 'error'}):

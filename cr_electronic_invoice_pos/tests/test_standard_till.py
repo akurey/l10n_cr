@@ -132,13 +132,14 @@ class TestStandardTill(TransactionCase):
         order = self._order(state='paid', number_electronic=key, state_tributacion='procesando')
         other = self._order(state='paid', number_electronic=key[:-1] + '8', state_tributacion='procesando')
         orders = order | other
+        # no limit: a database with many orders waiting would leave these two out of the run
         with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
                 patch.object(api_facturae, 'consulta_clave', return_value={'status': 200}):
-            self.env['pos.order']._consultahacienda_pos(max_orders=100)
+            self.env['pos.order']._consultahacienda_pos(max_orders=10 ** 6)
         self.assertEqual(orders.mapped('state_tributacion'), ['procesando', 'procesando'])
         self.assertEqual(orders.mapped('error_count'), [0, 0])
         with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
                 patch.object(api_facturae, 'consulta_clave', return_value={'status': 200, 'ind-estado': 'firma_invalida'}):
-            self.env['pos.order']._consultahacienda_pos(max_orders=100)
+            self.env['pos.order']._consultahacienda_pos(max_orders=10 ** 6)
         self.assertEqual(orders.mapped('error_count'), [1, 1])
         self.assertEqual(orders.mapped('state_tributacion'), ['procesando', 'procesando'])
