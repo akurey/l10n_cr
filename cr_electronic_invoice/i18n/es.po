@@ -2211,6 +2211,14 @@ msgstr ""
 #. odoo-python
 #: code:addons/cr_electronic_invoice/models/api_facturae.py:0
 msgid ""
+"No se puede firmar el comprobante: la política de firma %s no es una de las "
+"conocidas por el módulo de factura electrónica."
+msgstr ""
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/api_facturae.py:0
+msgid ""
 "No se pudo abrir la llave criptográfica de la compañía: el PIN no "
 "corresponde al archivo .p12, o el archivo no es una llave válida. Revise el "
 "PIN y la llave en la configuración de factura electrónica de la compañía; "
