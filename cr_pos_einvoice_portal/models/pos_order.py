@@ -56,6 +56,8 @@ class PosOrder(models.Model):
         blocker = order._cr_ticket_invoice_blocker()
         if blocker:
             raise UserError(blocker)
+        # the savepoint undoes the records, not the consecutives: a failure after the credit note or the invoice took
+        # its number leaves that number unused (a gap in the sequence), never repeated
         with self.env.cr.savepoint():
             ticket = order.account_move
             note = order._cr_cancel_ticket(ticket)

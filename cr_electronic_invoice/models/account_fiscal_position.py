@@ -107,6 +107,8 @@ class AccountFiscalPosition(models.Model):
             'iva_tax_desc': tax_names[1], 'has_exoneration': False, 'percentage_exoneration': 0.0, 'tax_root': False,
             **codes, 'tax_group_id': group.id,
             'fiscal_position_ids': [Command.set(position.ids)], 'original_tax_ids': [Command.set(ivas.ids)],
+            # the copy must not inherit the replacements of the IVA it comes from
+            'replacing_tax_ids': [Command.clear()],
         })
         self._cr_translate(tax, 'name', tax_names[1])
 

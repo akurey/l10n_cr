@@ -140,12 +140,14 @@ class TestStandardTill(TransactionCase):
         self.env['pos.order'].search([('id', 'not in', orders.ids),
                                       ('state_tributacion', 'in', ('recibido', 'procesando'))]
                                      ).write({'state_tributacion': 'error'})
-        with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
+        # the run commits its progress, which a test cannot do
+        commit = patch.object(type(self.env['ir.cron']), '_commit_progress', return_value=float('inf'))
+        with commit, patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
                 patch.object(api_facturae, 'consulta_clave', return_value={'status': 200}):
             self.env['pos.order']._consultahacienda_pos(max_orders=10 ** 6)
         self.assertEqual(orders.mapped('state_tributacion'), ['procesando', 'procesando'])
         self.assertEqual(orders.mapped('error_count'), [0, 0])
-        with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
+        with commit, patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
                 patch.object(api_facturae, 'consulta_clave', return_value={'status': 200, 'ind-estado': 'firma_invalida'}):
             self.env['pos.order']._consultahacienda_pos(max_orders=10 ** 6)
         self.assertEqual(orders.mapped('error_count'), [1, 1])

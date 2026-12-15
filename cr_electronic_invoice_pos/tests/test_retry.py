@@ -1,8 +1,9 @@
+import base64
 from unittest.mock import patch
 
 from odoo.addons.cr_electronic_invoice.models import api_facturae
 from odoo import Command
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 
 from .common import CrPosCase
@@ -62,6 +63,26 @@ class TestRetry(CrPosCase):
         self.assertEqual(first.error_count, 0, "the attempts to send do not count against the answer")
         self.assertEqual(first.xml_comprobante, signed, "the same document is sent, not another one")
         self.assertEqual(second.state_tributacion, 'procesando')
+
+    def test_the_xml_of_an_order_with_an_exempt_position_declares_no_tax(self):
+        company = self.company_data['company']
+        positions = self.env['account.fiscal.position']
+        positions._cr_ensure_positions(company)
+        exempt = positions.with_context(lang='en_US').search([('company_id', '=', company.id), ('name', '=', 'Exempt')])
+        self.assertTrue(exempt)
+        order = self._sell(1, self.customer)
+        order.fiscal_position_id = exempt
+        self._send(ACCEPTED_FOR_PROCESSING)
+        xml = base64.b64decode(order.xml_comprobante).decode()
+        self.assertIn('<TotalExento>', xml)
+
+    def test_a_user_without_accounting_rights_cannot_send_again(self):
+        sale = self._failed_sale()
+        user = self.env['res.users'].create({
+            'name': "Cajero sin contabilidad", 'login': 'cajero_sin_conta',
+            'group_ids': [Command.set(self.env.ref('base.group_user').ids)]})
+        with self.assertRaises(AccessError):
+            sale.with_user(user).sudo().with_env(self.env(user=user)).action_cr_einvoice_retry()
 
     def test_a_certificate_that_cannot_sign_leaves_the_orders_queued_and_tells_once(self):
         first, second = self._sell(1, self.customer), self._sell(2, self.customer)

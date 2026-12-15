@@ -2,7 +2,7 @@ import base64
 import logging
 import psycopg2
 from odoo import models, fields, api, _
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.addons.cr_electronic_invoice.models import api_facturae
 from odoo.addons.cr_electronic_invoice.models.account_move import (
     EINVOICE_IN_PROCESS_STATES,
@@ -371,6 +371,7 @@ class PosOrder(models.Model):
                     if not doc._cr_query_hacienda():
                         unreachable |= company  # the rest of its orders wait for the next run
             except (psycopg2.Error, UserError):
+                # UserError includes HaciendaUnavailable, which _cr_query_hacienda handles itself for the token
                 raise  # the database or the credentials, not the order: the cron run fails and is seen
             except Exception:
                 _logger.exception('E-INV CR - %s could not be queried', doc.number_electronic)
@@ -690,8 +691,7 @@ class PosOrder(models.Model):
                     if not qty:
                         continue
                     fpos = line.order_id.fiscal_position_id
-                    tax_ids = fpos.map_tax(
-                        line.tax_ids, line.product_id, line.order_id.partner_id) if fpos else line.tax_ids
+                    tax_ids = fpos.map_tax(line.tax_ids) if fpos else line.tax_ids
                     line_taxes = tax_ids.compute_all(
                         price,
                         line.order_id.pricelist_id.currency_id,
@@ -861,6 +861,8 @@ class PosOrder(models.Model):
         """Retry Sending, for an order in 'error' once its cause is fixed. The key does not change, and a document
         Hacienda already has is not sent again."""
         api_facturae.check_einvoice_sender(self.env)
+        if not self.env.user.has_group('account.group_account_invoice'):
+            raise AccessError(_('Only accounting users can send an order to Hacienda again.'))
         for order in self.filtered(lambda o: o.state_tributacion == 'error'):
             if order.xml_comprobante and len(order.number_electronic or '') == 50:
                 environment = order.company_id.frm_ws_ambiente

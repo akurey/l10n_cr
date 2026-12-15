@@ -129,6 +129,21 @@ class TestFiscalPositions(TransactionCase):
         self.assertEqual(iva.tax_code, '01')
         self.assertEqual(self.env['account.fiscal.position'].search_count([('company_id', '=', other.id)]), 3)
 
+    def test_a_replacement_tax_does_not_inherit_the_replacements_of_its_iva(self):
+        exempt = self._position('Exempt')
+        zero = exempt.tax_ids.filtered(lambda tax: not tax.amount)
+        self.assertEqual(zero.original_tax_ids, self.iva, "the zero-rate tax replaces the IVA and nothing else")
+        self.assertFalse(zero.replacing_tax_ids, "and nothing replaces it")
+        position = self._position(EXONERATION_FISCAL_POSITION) or self.env['account.fiscal.position'].create(
+            {'name': EXONERATION_FISCAL_POSITION, 'company_id': self.company.id})
+        full = self.iva._cr_exoneration_tax(100, position)
+        half = self.iva._cr_exoneration_tax(50, position)
+        for tax in (full, half):
+            self.assertFalse(tax.replacing_tax_ids)
+        # a 50 % exoneration created later is not what the position maps the 100 % one to
+        self.assertEqual(position.map_tax(full), full)
+        self.assertNotIn(half, position.map_tax(full))
+
     def _xml_of_a_sale(self, position, customer, document_type, number, tariff_head=False):
         district = self.env['res.country.district'].search([], limit=1)
         self.company.write({
