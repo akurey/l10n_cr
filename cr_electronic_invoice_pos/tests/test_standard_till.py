@@ -130,7 +130,10 @@ class TestStandardTill(TransactionCase):
         from odoo.addons.cr_electronic_invoice.models import api_facturae
         key = '50626112600310112345600400001010000000007100000007'
         order = self._order(state='paid', number_electronic=key, state_tributacion='procesando')
-        other = self._order(state='paid', number_electronic=key[:-1] + '8', state_tributacion='procesando')
+        other = self._order(state='paid', number_electronic=key[:30] + '8' + key[31:],
+                           state_tributacion='procesando')
+        # (create() gives a new key to an order whose consecutive, characters 21 to 41, is already taken)
+        self.assertEqual(len(other.number_electronic), 50)
         orders = order | other
         # the check looks at every order waiting in the database: only these two stay waiting (the test
         # transaction is rolled back), so rows that are not the test's cannot change what it measures

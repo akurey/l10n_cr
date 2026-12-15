@@ -110,10 +110,19 @@ class TestCancelSentDocument(AccountTestInvoicingCommon):
 
         check({'status': 200, 'ind-estado': 'firma_invalida'})
         self.assertEqual((move.state_tributacion, move.error_count), ('procesando', 1))
-        check({'status': 200, 'ind-estado': 'firma'})
-        self.assertEqual(move.error_count, 2, "a part of the word goes the way of an unknown state")
         check({'status': 200})
-        self.assertEqual((move.state_tributacion, move.error_count), ('procesando', 2))
+        self.assertEqual((move.state_tributacion, move.error_count), ('procesando', 1), "no state: it waits")
+        # With the errors past the limit the 'firma_invalida' answer closes the document with the answer of
+        # Hacienda: 'firma' alone, a part of the word, must not
+        move.error_count = 11
+        with patch.object(api_facturae, 'store_hacienda_answer') as store:
+            check({'status': 200, 'ind-estado': 'firma'})
+            store.assert_not_called()
+            self.assertNotEqual(move.state_email, 'fe_error', "a part of the word is not 'firma_invalida'")
+            move.write({'state_tributacion': 'procesando', 'error_count': 11})
+            check({'status': 200, 'ind-estado': 'firma_invalida'})
+            store.assert_called_once()
+            self.assertEqual(move.state_email, 'fe_error')
 
     @mute_logger(LOGGER)
     def test_a_refused_or_failed_query_changes_nothing(self):
