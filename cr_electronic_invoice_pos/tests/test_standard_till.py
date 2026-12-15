@@ -132,7 +132,11 @@ class TestStandardTill(TransactionCase):
         order = self._order(state='paid', number_electronic=key, state_tributacion='procesando')
         other = self._order(state='paid', number_electronic=key[:-1] + '8', state_tributacion='procesando')
         orders = order | other
-        # no limit: a database with many orders waiting would leave these two out of the run
+        # the check looks at every order waiting in the database: only these two stay waiting (the test
+        # transaction is rolled back), so rows that are not the test's cannot change what it measures
+        self.env['pos.order'].search([('id', 'not in', orders.ids),
+                                      ('state_tributacion', 'in', ('recibido', 'procesando'))]
+                                     ).write({'state_tributacion': 'error'})
         with patch.object(api_facturae, 'get_token_hacienda', return_value='token'), \
                 patch.object(api_facturae, 'consulta_clave', return_value={'status': 200}):
             self.env['pos.order']._consultahacienda_pos(max_orders=10 ** 6)
