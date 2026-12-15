@@ -403,6 +403,10 @@ class PosOrder(models.Model):
                 _logger.error(
                     'E-INV CR - Error inesperado en Consulta Hacienda - Abortando')
                 return False
+            if not estado_m_h and status == 200:
+                # an answer without "ind-estado" says nothing about the order: it keeps its state for the next run
+                _logger.warning('E-INV CR - Consulta Hacienda - answer without state for %s', doc.number_electronic)
+                return True
             if not estado_m_h or estado_m_h in EINVOICE_IN_PROCESS_STATES:
                 doc._cr_still_in_process()
             elif estado_m_h == 'aceptado':
