@@ -130,21 +130,49 @@ class InvoiceLineElectronic(models.Model):
                 matching.append(theirs)
         return matching[0] if len(matching) == 1 else self.tax_ids or taxes
 
-    @api.depends('transaction_type')
+    def _cr_own_use_price(self):
+        """The price of an own-use line (03): the cost of the product, in the currency of the invoice."""
+        self.ensure_one()
+        move = self.move_id
+        product = self.product_id.with_company(move.company_id)
+        cost = product.uom_id._compute_price(product.standard_price, self.product_uom_id or product.uom_id)
+        return move.company_id.currency_id._convert(
+            cost, move.currency_id, move.company_id, move.invoice_date or move.date or fields.Date.context_today(self))
+
+    def _cr_reprice_for_type(self, was_own_use):
+        """Changing the transaction type of a line computes its price again only when the change goes into or out of
+        own use (03): the cost for 03, the usual price when it leaves 03. Between the other types the price stays:
+        a price typed by hand is not replaced by the list price (MIG-289)."""
+        for line in self.filtered(lambda ln: ln.product_id and not ln.is_imported
+                                  and ln.move_id.is_sale_document(include_receipts=True)
+                                  and ln.display_type not in ('line_section', 'line_subsection', 'line_note')):
+            if (line.transaction_type == '03') != was_own_use(line):
+                line._compute_price_unit()
+
+    def write(self, vals):
+        if 'transaction_type' not in vals or 'price_unit' in vals:
+            return super().write(vals)
+        before = {line.id: line.transaction_type == '03' for line in self}
+        result = super().write(vals)
+        self._cr_reprice_for_type(lambda line: before.get(line.id, False))
+        return result
+
+    @api.onchange('transaction_type')
+    def _onchange_transaction_type_reprice(self):
+        # A line not saved yet has no previous type: it was own use if its price is the cost of the product.
+        self._cr_reprice_for_type(lambda line: bool(
+            line._origin.id and line._origin.transaction_type == '03'
+            or not line._origin.id and line.product_id and line.price_unit == line._cr_own_use_price()))
+
+    @api.depends('product_id', 'product_uom_id')
     def _compute_price_unit(self):
-        """Changing the transaction type of a line computes its price again, so a price typed by hand is replaced:
-        by the cost for own use of goods, taxed (03), by the usual price for any other type."""
         super()._compute_price_unit()
         # Own use of goods, taxed (03): the base of the IVA is the cost, never the list price. The cost is the one of
         # the invoice's company, in the currency of the invoice.
         for line in self.filtered(lambda ln: ln.transaction_type == '03' and ln.product_id and not ln.is_imported
                                   and ln.move_id.is_sale_document(include_receipts=True)
                                   and ln.display_type not in ('line_section', 'line_subsection', 'line_note')):
-            move = line.move_id
-            product = line.product_id.with_company(move.company_id)
-            cost = product.uom_id._compute_price(product.standard_price, line.product_uom_id or product.uom_id)
-            line.price_unit = move.company_id.currency_id._convert(
-                cost, move.currency_id, move.company_id, move.invoice_date or move.date or fields.Date.context_today(line))
+            line.price_unit = line._cr_own_use_price()
         for line in self.filtered(lambda l: l.product_id and l.move_id.is_sale_document(include_receipts=True)
                                   and l.move_id.show_exoneration and not l.is_imported
                                   and l.transaction_type != '03'
