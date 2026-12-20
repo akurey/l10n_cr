@@ -9,6 +9,6 @@ class TestInvoiceOfAVisit(TransactionCase):
             'name': "Without identification", 'is_company': True,
             'property_payment_term_id': self.env.ref('account.account_payment_term_immediate').id})
         visit = self.env['stock.consignment.visit']
-        self.assertEqual(len(visit._vdd_invoice_missing(customer)), 1)
+        self.assertEqual(len(visit._invoice_missing(customer)), 1)
         customer.vat = '3101123456'
-        self.assertEqual(visit._vdd_invoice_missing(customer), [])
+        self.assertEqual(visit._invoice_missing(customer), [])
