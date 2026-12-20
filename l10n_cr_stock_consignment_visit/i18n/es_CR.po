@@ -1,0 +1,38 @@
+# Translation of Odoo Server.
+# This file contains the translation of the following modules:
+# 	* l10n_cr_stock_consignment_visit
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Odoo Server 19.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-14 11:10+0000\n"
+"PO-Revision-Date: 2026-12-14 11:10+0000\n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"Language: es_CR\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: \n"
+"Plural-Forms: \n"
+
+#. module: l10n_cr_stock_consignment_visit
+#: model:ir.model,name:l10n_cr_stock_consignment_visit.model_stock_consignment_visit
+msgid "Consignment Visit"
+msgstr "Visita de consignación"
+
+#. module: l10n_cr_stock_consignment_visit
+#: model:ir.model.fields,field_description:l10n_cr_stock_consignment_visit.field_stock_consignment_visit__display_name
+msgid "Display Name"
+msgstr "Nombre"
+
+#. module: l10n_cr_stock_consignment_visit
+#: model:ir.model.fields,field_description:l10n_cr_stock_consignment_visit.field_stock_consignment_visit__id
+msgid "ID"
+msgstr "ID"
+
+#. module: l10n_cr_stock_consignment_visit
+#. odoo-python
+#: code:addons/l10n_cr_stock_consignment_visit/models/consignment_visit.py:0
+msgid "the customer has no identification (cédula)"
+msgstr "el cliente no tiene cédula"
