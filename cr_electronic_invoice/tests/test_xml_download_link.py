@@ -2,7 +2,8 @@ import io
 import zipfile
 
 from odoo import Command
-from odoo.tests import tagged
+from odoo.exceptions import AccessError
+from odoo.tests import new_test_user, tagged
 from odoo.tests.common import HttpCase
 
 
@@ -58,3 +59,18 @@ class TestXmlDownloadLink(HttpCase):
         response = self.url_open(url)
         self.assertEqual(response.status_code, 404)
         self.assertNotIn(b'PK', response.content[:2])
+
+    def test_a_portal_user_gets_the_link_though_the_hash_is_for_system_only(self):
+        portal = new_test_user(self.env, 'portal_xml_user', groups='base.group_portal')
+        invoice = self.env['account.move'].create({
+            'move_type': 'out_invoice', 'partner_id': portal.partner_id.id,
+            'invoice_line_ids': [Command.create({'name': "Línea de prueba", 'price_unit': 1000, 'tax_ids': []})]})
+        invoice.write({'number_electronic': '5' * 50, 'tipo_documento': 'FE'})
+        self.assertFalse(invoice.sudo().xml_download_hash)
+        # What the portal template calls: the button must work for the portal user, who cannot read the field.
+        url = invoice.with_user(portal).get_xml_document(invoice.id)
+        self.assertEqual(url, f'/cr_einvoice/download/{invoice.sudo().xml_download_hash}')
+        self.assertGreaterEqual(len(invoice.sudo().xml_download_hash), 32)
+        self.assertEqual(url, invoice.with_user(portal).get_xml_document(invoice.id))
+        with self.assertRaises(AccessError):
+            invoice.with_user(portal).xml_download_hash  # noqa: B018
