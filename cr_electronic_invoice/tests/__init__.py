@@ -35,3 +35,4 @@ from . import test_qa_t004295_exchange_rate_reversal
 from . import test_fiscal_positions
 from . import test_price_with_tax
 from . import test_delete_account
+from . import test_xml_download_link

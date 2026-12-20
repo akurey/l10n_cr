@@ -2,6 +2,7 @@ import base64
 import datetime
 import logging
 import re
+import secrets
 from collections import defaultdict
 from xml.sax.saxutils import escape
 import pytz
@@ -383,6 +384,8 @@ class AccountInvoiceElectronic(models.Model):
                               store=True, index=True, help="Your Company Tax Identification Number.")
     # The payment receipt is signed with the company's key from this text: only the code writes it.
     rep_string = fields.Text(copy=False, groups='base.group_system')
+    # Opens the XML download of this invoice (link of the portal and of the customer): random, one per invoice.
+    xml_download_hash = fields.Char(copy=False, index=True, groups='base.group_system')
 
     def _compute_qr_code(self):
         for record in self:
@@ -2816,25 +2819,31 @@ class AccountInvoiceElectronic(models.Model):
             partner.economic_activities_ids = economic_activities
             partner.name = json_response["name"]
 
+    def _xml_download_hash_get(self):
+        """The secret that opens the XML download of this invoice; it is made once, at random, and never derived from the
+        id or the consecutive number, so nobody can guess the link of another invoice."""
+        self.ensure_one()
+        invoice = self.sudo()
+        if not invoice.xml_download_hash:
+            invoice.xml_download_hash = secrets.token_urlsafe(32)
+        return invoice.xml_download_hash
+
+    def _xml_attachments(self):
+        """The signed XML and the answer of the tax office of this invoice, the only files the download may give."""
+        self.ensure_one()
+        invoice = self.sudo()
+        if not invoice.number_electronic or not invoice.tipo_documento:
+            return self.env['ir.attachment']
+        names = {
+            'xml_comprobante': invoice.tipo_documento + '_' + invoice.number_electronic + '.xml',
+            'xml_respuesta_tributacion': 'AHC_' + invoice.number_electronic + '.xml',
+        }
+        found = self.env['ir.attachment'].sudo()
+        for field, name in names.items():
+            found |= found.search([('res_model', '=', invoice._name), ('res_id', '=', invoice.id),
+                                   ('res_field', '=', field), ('name', '=', name)], limit=1)
+        return found
+
     def get_xml_document(self, invoice_id):
-        tab_id = []
         invoice = self.env['account.move'].sudo().browse(invoice_id)
-        domain = [('res_model', '=', invoice._name),
-                  ('res_id', '=', invoice.id),
-                  ('res_field', '=', 'xml_comprobante'),
-                  ('name', '=', invoice.tipo_documento + '_' + invoice.number_electronic + '.xml')]
-        attachment = self.env['ir.attachment'].sudo().search(domain, limit=1)
-        if attachment:
-            tab_id.append(attachment.id)
-            domain_resp = [('res_model', '=', invoice._name),
-                           ('res_id', '=', invoice.id),
-                           ('res_field', '=', 'xml_respuesta_tributacion'),
-                           ('name', '=', 'AHC_' + invoice.number_electronic + '.xml')]
-            attachment_resp = self.env['ir.attachment'].sudo().search(domain_resp, limit=1)
-
-            if attachment_resp:
-                tab_id.append(attachment_resp.id)
-
-        tab_ids_str = ','.join(str(i) for i in tab_id)
-        url = f'/web/binary/download_document?tab_id={tab_ids_str}&invoice_id={invoice_id}'
-        return url
+        return f'/cr_einvoice/download/{invoice._xml_download_hash_get()}'
