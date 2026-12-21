@@ -84,7 +84,52 @@ def save_einvoice_data(partner_sudo, id_code, number, activity_code=None, third_
     return bool(lookup), None, receptor
 
 
+LOOKUP_CACHE_KEY = 'cr_einvoice_lookup'
+
+
+def einvoice_lookup(partner_sudo, id_code, number):
+    """Hacienda's answer for the identification being typed (checkout, point of sale): {name, choices, confirmed}
+    or {error}. The answer waits in the session, so saving the form doesn't ask Hacienda again (one lookup counts
+    once towards the hourly limit)."""
+    try:
+        number = partner_sudo._cr_check_own_identification(id_code, number, third_party=True)
+    except UserError as error:
+        return {'error': error.args[0]}
+    cache = request.session.get(LOOKUP_CACHE_KEY) or {}
+    if cache.get('key') == [id_code, number]:
+        lookup = cache['lookup']
+    else:
+        if not _lookup_allowed():
+            return {'error': _("Too many identification lookups. Try again in an hour.")}
+        lookup = partner_sudo._cr_hacienda_lookup(number)
+        request.session[LOOKUP_CACHE_KEY] = {'key': [id_code, number], 'lookup': lookup}
+    if lookup and lookup['id_code'] and lookup['id_code'] != id_code:
+        return {'error': _("Hacienda registers this number with another identification type. Check the type.")}
+    return {'name': (lookup or {}).get('name') or '', 'choices': (lookup or {}).get('choices') or [],
+            'confirmed': bool(lookup)}
+
+
 class EinvoiceWebsiteSale(WebsiteSale):
+
+    @http.route('/cr/einvoice/lookup', type='jsonrpc', auth='public', website=True, methods=['POST'], sitemap=False)
+    def cr_einvoice_lookup(self, id_code=None, number=None):
+        """Hacienda's name and activities for the number being typed in the checkout's invoice form."""
+        if request.env.user._is_public():
+            return {'error': _("Sign in to ask for an invoice.")}
+        return einvoice_lookup(request.env.user.partner_id.commercial_partner_id.sudo(), id_code, number)
+
+    @staticmethod
+    def _cr_seed_lookup(partner_sudo, id_code, number, email):
+        """Hand the lookup made while typing to the form handling (it reuses the pending answer for the same
+        number), so saving doesn't ask Hacienda a second time."""
+        cache = request.session.get(LOOKUP_CACHE_KEY) or {}
+        try:
+            number = partner_sudo._cr_check_own_identification(id_code, number, third_party=True)
+        except UserError:
+            return
+        if cache.get('key') == [id_code, number]:
+            request.session[PENDING_KEY] = {'number': number, 'id_code': id_code, 'lookup': cache['lookup'],
+                                            'third_party': True, 'email': email}
 
     @http.route('/shop/einvoice', type='http', auth='public', website=True, methods=['POST'], sitemap=False)
     def shop_einvoice(self, requested=None, identification_type=None, vat=None, activity=None, **kw):
@@ -140,6 +185,24 @@ class EinvoiceWebsiteSale(WebsiteSale):
 
 
 class EinvoicePortal(CustomerPortal):
+
+    def _validate_address_values(self, address_values, partner_sudo, address_type, *args, **kwargs):
+        """Costa Rica: the canton must be in the province, and the district in the canton (the postal code, which
+        tells the GAM from the rest of the country, is built from them). The same in the account and at checkout."""
+        invalid_fields, missing_fields, error_messages = super()._validate_address_values(
+            address_values, partner_sudo, address_type, *args, **kwargs)
+        country = request.env['res.country'].browse(address_values.get('country_id')).exists()
+        if country.code != 'CR':
+            return invalid_fields, missing_fields, error_messages
+        county = request.env['res.country.county'].sudo().browse(address_values.get('county_id') or []).exists()
+        district = request.env['res.country.district'].sudo().browse(address_values.get('district_id') or []).exists()
+        if county and county.state_id.id != address_values.get('state_id'):
+            invalid_fields.add('county_id')
+            error_messages.append(_("Choose a canton of the selected province."))
+        if district and district.county_id != county:
+            invalid_fields.add('district_id')
+            error_messages.append(_("Choose a district of the selected canton."))
+        return invalid_fields, missing_fields, error_messages
 
     @http.route('/my/einvoice', type='http', auth='user', website=True, methods=['GET', 'POST'])
     def portal_einvoice(self, identification_type=None, vat=None, activity=None, **kw):

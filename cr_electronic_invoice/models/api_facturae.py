@@ -467,7 +467,6 @@ def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
                 payment_methods_id.append(str(payment.payment_method_id.sequence))
         cod_moneda = str(inv.company_id.currency_id.name)
     else:
-        payment_methods_id.append(str(inv.payment_methods_id.sequence))
         plazo_credito = str(credit_term_days(inv))
         cod_moneda = str(inv.currency_id.name)
 
@@ -784,15 +783,22 @@ def gen_xml_v4_4(inv, sale_conditions, total_servicio_gravado,
 
     sb.append('<TotalOtrosCargos>' + str(totalOtrosCargos) + '</TotalOtrosCargos>')
 
-    payment_method_length = len(payment_methods_id)
-    for payment_method_counter in range(payment_method_length):
+    total_comprobante = round(base_total + total_impuestos + totalOtrosCargos - total_iva_devuelto, 5)
+    if inv._name == 'pos.order':
+        payments = [(code, None) for code in payment_methods_id]
+    else:
+        payments = inv._cr_payment_method_totals(total_comprobante, total_iva_devuelto)
+    for code, amount in payments:
         sb.append('<MedioPago>')
-        sb.append('<TipoMedioPago>' + payment_methods_id[payment_method_counter] + '</TipoMedioPago>')
+        sb.append('<TipoMedioPago>' + code + '</TipoMedioPago>')
+        # "Otros" has to say what it is
+        if code == '99':
+            sb.append('<MedioPagoOtros>Otros medios de pago</MedioPagoOtros>')
+        if amount is not None:
+            sb.append('<TotalMedioPago>' + str(amount) + '</TotalMedioPago>')
         sb.append('</MedioPago>')
-    
-    sb.append('<TotalComprobante>' +
-              str(round(base_total + total_impuestos + totalOtrosCargos - total_iva_devuelto, 5)) +
-              '</TotalComprobante>')
+
+    sb.append('<TotalComprobante>' + str(total_comprobante) + '</TotalComprobante>')
 
     sb.append('</ResumenFactura>')
 
@@ -1293,11 +1299,16 @@ def get_economic_activities(company, vat=None, timeout=HACIENDA_LOOKUP_TIMEOUT):
         return {'status': -1, 'text': 'Excepcion %s' % e}
 
     if 200 <= response.status_code <= 299:
-        _logger.debug('FECR - get_economic_activities response: %s', (response.json()))
+        try:
+            answer = response.json()
+        except ValueError:
+            _logger.warning('FECR - get_economic_activities answered something that is not JSON')
+            return {'status': -1, 'text': 'get_economic_activities answered something that is not JSON'}
+        _logger.debug('FECR - get_economic_activities response: %s', answer)
         response_json = {'status': 200,
-                        'activities': response.json().get('actividades'),
-                        'name': response.json().get('nombre'),
-                        'id_type': response.json().get('tipoIdentificacion')}
+                        'activities': answer.get('actividades'),
+                        'name': answer.get('nombre'),
+                        'id_type': answer.get('tipoIdentificacion')}
     # elif 400 <= response.status_code <= 499:
     #    response_json = {'status': 400, 'ind-estado': 'error'}
     else:

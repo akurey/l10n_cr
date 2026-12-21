@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="cr_order_einvoice_view_form" model="ir.ui.view">
+        <field name="name">cr.order.einvoice.form</field>
+        <field name="model">cr.order.einvoice</field>
+        <field name="arch" type="xml">
+            <form>
+                <p>The order is invoiced with an electronic ticket unless the customer asks for an invoice. An invoice only helps to deduct taxes when the purchase belongs to the customer's economic activity; the data is typed for each order and is not kept in the customer's account.</p>
+                <group>
+                    <field name="order_id" readonly="1"/>
+                    <field name="document" widget="radio"/>
+                    <field name="id_type" invisible="document == 'ticket'" required="document != 'ticket'"/>
+                    <field name="id_number" invisible="document == 'ticket'" required="document != 'ticket'"/>
+                    <field name="email" invisible="document == 'ticket'" placeholder="The customer's e-mail if empty"/>
+                    <field name="looked_up" invisible="1"/>
+                    <field name="lookup_json" invisible="1"/>
+                    <field name="available_activity_ids" invisible="1"/>
+                    <field name="receiver_name" invisible="document == 'ticket' or not looked_up" required="document != 'ticket' and looked_up"/>
+                    <field name="activity_id" invisible="not available_activity_ids" options="{'no_create': True}"/>
+                </group>
+                <div class="alert alert-warning" role="alert" invisible="not looked_up or lookup_json">Hacienda did not answer or does not know this number: write the name and check the data before confirming the order.</div>
+                <footer>
+                    <button name="action_lookup" type="object" string="Look Up in Hacienda" class="btn-secondary" invisible="document == 'ticket'"/>
+                    <button name="action_save" type="object" string="Save" class="btn-primary"/>
+                    <button string="Back" special="cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

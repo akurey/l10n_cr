@@ -13,11 +13,9 @@ class ResConfigSettings(models.TransientModel):
         string="Default product for expenses when loading data from XML",
         help="The default product used when loading Costa Rican digital invoice")
 
-    expense_account_id = fields.Many2one(
-        'account.account',
-        company_dependent=True,
-        string="Default Expense Account when loading data from XML",
-        help="The expense account used when loading Costa Rican digital invoice")
+    # No `expense_account_id` here: the accounting module already declares it on the settings,
+    # related to the company. Declaring it again as company dependent left a field without a
+    # column, and Odoo failed to delete any account while cleaning the fields that point to it.
 
     expense_analytic_account_id = fields.Many2one(
         'account.analytic.account',

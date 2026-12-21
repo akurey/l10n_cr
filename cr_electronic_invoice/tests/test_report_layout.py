@@ -24,6 +24,9 @@ class TestReportLayout(TransactionCase):
     def test_each_layout_draws_the_title_once(self):
         """Also the vendor bill, and the layouts this module leaves as Odoo has them."""
         documents = ((self.invoice, 'Draft Invoice'), (self.bill, 'Vendor Bill'))
+        # A database may print invoices with a template of its own: this is about the standard one in each layout.
+        self.patch(type(self.env['account.move']), '_get_name_invoice_report',
+                   lambda move: 'account.report_invoice_document')
         for layout in ('standard', 'boxed', 'bold', 'striped', 'folder', 'wave', 'bubble'):
             view = self.env.ref('web.external_layout_%s' % layout, raise_if_not_found=False)
             if not view:

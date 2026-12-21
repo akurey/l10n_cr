@@ -313,3 +313,71 @@ class TestCostaRicaPhone(TransactionCase):
                         {'phone': phone, 'country_id': costa_rica.id}, self.env['res.partner'], 'delivery',
                         False, '')
                     self.assertEqual('phone' not in invalid, valid)
+
+
+@tagged('post_install', '-at_install')
+class TestCostaRicaAddress(TransactionCase):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.costa_rica = cls.env.ref('base.cr')
+        cls.state = cls.env['res.country.state'].search([('country_id', '=', cls.costa_rica.id)], limit=1)
+        cls.county = cls.env['res.country.county'].search([('state_id', '=', cls.state.id)], limit=1)
+        cls.district = cls.env['res.country.district'].search([('county_id', '=', cls.county.id)], limit=1)
+
+    def _partner(self, **vals):
+        return self.env['res.partner'].create({
+            'name': 'Cliente Direccion', 'country_id': self.costa_rica.id, 'state_id': self.state.id,
+            'county_id': self.county.id, **vals})
+
+    def test_postal_code_and_city_follow_the_district(self):
+        partner = self._partner(district_id=self.district.id)
+        self.assertEqual(partner.zip, f'{self.state.code}{self.county.code}{self.district.code}')
+        self.assertEqual(partner.city, self.county.name)
+
+    def test_writing_a_district_updates_the_postal_code(self):
+        partner = self._partner()
+        partner.write({'district_id': self.district.id})
+        self.assertEqual(partner.zip, f'{self.state.code}{self.county.code}{self.district.code}')
+
+    def test_writing_without_district_keeps_the_postal_code(self):
+        partner = self._partner(district_id=self.district.id)
+        zip_code = partner.zip
+        partner.write({'name': 'Otro Nombre'})
+        self.assertEqual(partner.zip, zip_code)
+
+    def test_county_and_district_are_writable_from_the_website(self):
+        fields_ = self.env['res.partner']._get_frontend_writable_fields()
+        self.assertLessEqual({'county_id', 'district_id'}, set(fields_))
+
+    def test_canton_and_district_must_belong_to_their_parent(self):
+        other_county = self.env['res.country.county'].search([('state_id', '!=', self.state.id)], limit=1)
+        other_district = self.env['res.country.district'].search([('county_id', '!=', self.county.id)], limit=1)
+        website = self.env['website'].search([], limit=1)
+        controller = EinvoicePortal()
+        with MockRequest(self.env, website=website):
+            for values, field in (({'county_id': other_county.id}, 'county_id'),
+                                  ({'district_id': other_district.id}, 'district_id')):
+                with self.subTest(field=field):
+                    invalid, __, messages = controller._validate_address_values(
+                        {'country_id': self.costa_rica.id, 'state_id': self.state.id,
+                         'county_id': self.county.id, **values},
+                        self.env['res.partner'], 'billing', False, '')
+                    self.assertIn(field, invalid)
+                    self.assertTrue(messages)
+            invalid, __, __ = controller._validate_address_values(
+                {'country_id': self.costa_rica.id, 'state_id': self.state.id, 'county_id': self.county.id,
+                 'district_id': self.district.id}, self.env['res.partner'], 'billing', False, '')
+            self.assertNotIn('county_id', invalid)
+            self.assertNotIn('district_id', invalid)
+
+    def test_unused_receptors_are_purged(self):
+        customer = self._partner()
+        Partner = self.env['res.partner']
+        unused = Partner.create({'name': 'Receptor Sin Uso', 'cr_einvoice_requested_by_id': customer.id})
+        used = Partner.create({'name': 'Receptor Usado', 'cr_einvoice_requested_by_id': customer.id})
+        self.env['sale.order'].create({'partner_id': customer.id, 'cr_einvoice_partner_id': used.id})
+        Partner._cr_purge_unused_receptors(customer)
+        self.assertFalse(unused.exists())
+        self.assertTrue(used.exists())
