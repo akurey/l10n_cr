@@ -36,3 +36,4 @@ from . import test_fiscal_positions
 from . import test_price_with_tax
 from . import test_delete_account
 from . import test_xml_download_link
+from . import test_tax_alternatives_migration
