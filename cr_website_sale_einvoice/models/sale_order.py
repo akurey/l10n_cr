@@ -113,6 +113,7 @@ class SaleOrder(models.Model):
 
     def _cr_invoice_posted(self, invoice):
         """Hook: the invoice of the order was just posted (to e-mail it, for example)."""
+        return invoice
 
     def _cr_replace_ticket_with_invoice(self):
         """The customer asked for an invoice after the ticket was issued (the choice is already on the order): the
