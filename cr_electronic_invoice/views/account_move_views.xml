@@ -93,6 +93,7 @@
 
             <field name="invoice_date" position="after">
                 <field name="date_issuance" readonly="1" invisible="move_type not in ('out_invoice', 'out_refund', 'in_invoice', 'in_refund')"/>
+                <field name="cr_offline_sale_datetime" invisible="not cr_offline_sale_datetime"/>
                 <field name="tipo_documento"
                     readonly="state != 'draft'"
                     invisible="move_type not in ('out_invoice', 'out_refund', 'in_invoice', 'in_refund') or frm_ws_ambiente == 'disabled'"

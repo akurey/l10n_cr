@@ -1,48 +1,29 @@
-try:
-    from BytesIO import BytesIO
-except ImportError:
-    from io import BytesIO
 import zipfile
-from datetime import datetime
+from io import BytesIO
+
 from odoo import http
-from odoo.http import request
-from odoo.http import content_disposition
-import ast
+from odoo.http import content_disposition, request
 
 
 class Binary(http.Controller):
-    @http.route('/web/binary/download_document', type='http', auth="public")
-    def download_document(self, **kw):
-        new_tab = ast.literal_eval(kw['tab_id'])
-        # Validate that you are only trying to download what corresponds to the invoice
-        invoice = request.env['account.move'].sudo().browse(int(kw['invoice_id']))
-        domain = [('res_model', '=', invoice._name),
-                  ('res_id', '=', invoice.id),
-                  ('res_field', '=', 'xml_comprobante'),
-                  ('name', '=', invoice.tipo_documento + '_' + invoice.number_electronic + '.xml')]
-        attachment = request.env['ir.attachment'].sudo().search(domain, limit=1)
-        domain_resp = [('res_model', '=', invoice._name),
-                       ('res_id', '=', invoice.id),
-                       ('res_field', '=', 'xml_respuesta_tributacion'),
-                       ('name', '=', 'AHC_' + invoice.number_electronic + '.xml')]
-        attachment_resp = request.env['ir.attachment'].sudo().search(domain_resp, limit=1)
+    @http.route('/cr_einvoice/download/<string:xml_hash>', type='http', auth='public')
+    def download_by_hash(self, xml_hash, **kw):
+        """Gives the signed XML and the tax office answer of the one invoice that owns this secret, nothing else."""
+        invoice = request.env['account.move'].sudo().search([('xml_download_hash', '=', xml_hash)], limit=1) \
+            if xml_hash else request.env['account.move']
+        attachments = invoice._xml_attachments() if invoice else request.env['ir.attachment']
+        if not attachments:
+            return request.not_found()
+        bit_io = BytesIO()
+        with zipfile.ZipFile(bit_io, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+            for attachment in attachments:
+                zip_file.writestr(attachment.name, attachment.raw or b'')
+        return request.make_response(bit_io.getvalue(), headers=[
+            ('Content-Type', 'application/x-zip-compressed'),
+            ('Content-Disposition', content_disposition('%s.zip' % (invoice.number_electronic or invoice.id))),
+        ])
 
-        attachment_ids = request.env['ir.attachment'].sudo().search([('id', 'in', new_tab)])
-        file_dict = {}
-        for attachment_id in attachment_ids:
-            if attachment_id.id == attachment.id or attachment_id.id == attachment_resp.id:
-                file_store = attachment_id.store_fname
-                if file_store:
-                    file_name = attachment_id.name
-                    file_path = attachment_id._full_path(file_store)
-                    file_dict["%s:%s" % (file_store, file_name)] = dict(path=file_path, name=file_name)
-        zip_filename = datetime.now()
-        zip_filename = "%s.zip" % zip_filename
-        bitIO = BytesIO()
-        zip_file = zipfile.ZipFile(bitIO, "w", zipfile.ZIP_DEFLATED)
-        for file_info in file_dict.values():
-            zip_file.write(file_info["path"], file_info["name"])
-        zip_file.close()
-        return request.make_response(bitIO.getvalue(),
-                                     headers=[('Content-Type', 'application/x-zip-compressed'),
-                                              ('Content-Disposition', content_disposition(zip_filename))])
+    @http.route('/web/binary/download_document', type='http', auth='public')
+    def download_document(self, **kw):
+        """The old link carried the ids of the invoice and of the files, so anyone could count them: it gives nothing now."""
+        return request.not_found()

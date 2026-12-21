@@ -2,11 +2,12 @@ import base64
 import datetime
 import logging
 import re
+import secrets
 from collections import defaultdict
 from xml.sax.saxutils import escape
 import pytz
 from lxml import etree
-from odoo import models, fields, api, _
+from odoo import Command, models, fields, api, _
 from odoo.exceptions import UserError
 from odoo.tools.misc import get_lang
 from .qr_generator import GenerateQrCode
@@ -130,21 +131,49 @@ class InvoiceLineElectronic(models.Model):
                 matching.append(theirs)
         return matching[0] if len(matching) == 1 else self.tax_ids or taxes
 
-    @api.depends('transaction_type')
+    def _cr_own_use_price(self):
+        """The price of an own-use line (03): the cost of the product, in the currency of the invoice."""
+        self.ensure_one()
+        move = self.move_id
+        product = self.product_id.with_company(move.company_id)
+        cost = product.uom_id._compute_price(product.standard_price, self.product_uom_id or product.uom_id)
+        return move.company_id.currency_id._convert(
+            cost, move.currency_id, move.company_id, move.invoice_date or move.date or fields.Date.context_today(self))
+
+    def _cr_reprice_for_type(self, was_own_use):
+        """Changing the transaction type of a line computes its price again only when the change goes into or out of
+        own use (03): the cost for 03, the usual price when it leaves 03. Between the other types the price stays:
+        a price typed by hand is not replaced by the list price (MIG-289)."""
+        for line in self.filtered(lambda ln: ln.product_id and not ln.is_imported
+                                  and ln.move_id.is_sale_document(include_receipts=True)
+                                  and ln.display_type not in ('line_section', 'line_subsection', 'line_note')):
+            if (line.transaction_type == '03') != was_own_use(line):
+                line._compute_price_unit()
+
+    def write(self, vals):
+        if 'transaction_type' not in vals or 'price_unit' in vals:
+            return super().write(vals)
+        before = {line.id: line.transaction_type == '03' for line in self}
+        result = super().write(vals)
+        self._cr_reprice_for_type(lambda line: before.get(line.id, False))
+        return result
+
+    @api.onchange('transaction_type')
+    def _onchange_transaction_type_reprice(self):
+        # A line not saved yet has no previous type: it was own use if its price is the cost of the product.
+        self._cr_reprice_for_type(lambda line: bool(
+            line._origin.id and line._origin.transaction_type == '03'
+            or not line._origin.id and line.product_id and line.price_unit == line._cr_own_use_price()))
+
+    @api.depends('product_id', 'product_uom_id')
     def _compute_price_unit(self):
-        """Changing the transaction type of a line computes its price again, so a price typed by hand is replaced:
-        by the cost for own use of goods, taxed (03), by the usual price for any other type."""
         super()._compute_price_unit()
         # Own use of goods, taxed (03): the base of the IVA is the cost, never the list price. The cost is the one of
         # the invoice's company, in the currency of the invoice.
         for line in self.filtered(lambda ln: ln.transaction_type == '03' and ln.product_id and not ln.is_imported
                                   and ln.move_id.is_sale_document(include_receipts=True)
                                   and ln.display_type not in ('line_section', 'line_subsection', 'line_note')):
-            move = line.move_id
-            product = line.product_id.with_company(move.company_id)
-            cost = product.uom_id._compute_price(product.standard_price, line.product_uom_id or product.uom_id)
-            line.price_unit = move.company_id.currency_id._convert(
-                cost, move.currency_id, move.company_id, move.invoice_date or move.date or fields.Date.context_today(line))
+            line.price_unit = line._cr_own_use_price()
         for line in self.filtered(lambda l: l.product_id and l.move_id.is_sale_document(include_receipts=True)
                                   and l.move_id.show_exoneration and not l.is_imported
                                   and l.transaction_type != '03'
@@ -204,6 +233,10 @@ class AccountInvoiceElectronic(models.Model):
 
     number_electronic = fields.Char(string="Electronic number", copy=False, index=True)
     date_issuance = fields.Char(string="Date of issue", copy=False)
+    cr_offline_sale_datetime = fields.Datetime(
+        string="Sold without internet on", copy=False, readonly=True,
+        help="When the sale was made without a connection to issue the document. Its electronic number is given "
+             "the situation \"without internet\" and its date of issue is the one of the sale.")
     consecutive_number_receiver = fields.Char(string="Consecutive Receiver Number",
                                               copy=False, readonly=True, index=True)
     state_send_invoice = fields.Selection([('aceptado', 'Aceptado'),
@@ -351,6 +384,8 @@ class AccountInvoiceElectronic(models.Model):
                               store=True, index=True, help="Your Company Tax Identification Number.")
     # The payment receipt is signed with the company's key from this text: only the code writes it.
     rep_string = fields.Text(copy=False, groups='base.group_system')
+    # Opens the XML download of this invoice (link of the portal and of the customer): random, one per invoice.
+    xml_download_hash = fields.Char(copy=False, index=True, groups='base.group_system')
 
     def _compute_qr_code(self):
         for record in self:
@@ -1388,11 +1423,12 @@ class AccountInvoiceElectronic(models.Model):
                                                         inv.fname_xml_comprobante]])
 
                         sequence = inv.company_id.FEC_sequence_id.next_by_id()
-                        response_json = api_facturae.get_clave_hacienda(self,
+                        response_json = api_facturae.get_clave_hacienda(inv,
                                                                         inv.tipo_documento,
                                                                         sequence,
                                                                         inv.journal_id.sucursal,
-                                                                        inv.journal_id.terminal)
+                                                                        inv.journal_id.terminal,
+                                                                        inv._cr_einvoice_situation())
 
                         inv.number_electronic = response_json.get('clave')
                         inv.sequence = response_json.get('consecutivo')
@@ -1402,6 +1438,11 @@ class AccountInvoiceElectronic(models.Model):
                     dia = inv.number_electronic[3:5]  # '%02d' % now_cr.day,
                     mes = inv.number_electronic[5:7]  # '%02d' % now_cr.month,
                     anno = inv.number_electronic[7:9]  # str(now_cr.year)[2:4],
+
+                    if inv.cr_offline_sale_datetime:
+                        # sold without a connection: the time of the sale, not the time it is sent
+                        now_cr = pytz.utc.localize(inv.cr_offline_sale_datetime).astimezone(
+                            pytz.timezone('America/Costa_Rica'))
 
                     date_cr = now_cr.strftime("20" + anno + "-" + mes + "-" + dia + "T%H:%M:%S-06:00")
 
@@ -2061,7 +2102,8 @@ class AccountInvoiceElectronic(models.Model):
                 raise UserError(_('The journal has no electronic sequence for %s.', tipo_documento))
             key = api_facturae.get_clave_hacienda(inv, tipo_documento, sequence,
                                                   inv.journal_id.sucursal or inv.company_id.sucursal_MR,
-                                                  inv.journal_id.terminal or inv.company_id.terminal_MR)
+                                                  inv.journal_id.terminal or inv.company_id.terminal_MR,
+                                                  inv._cr_einvoice_situation())
             inv._cr_einvoice_archive_xmls(_('Replaced: Hacienda rejected the document %s. Its XMLs:', old_key))
             vals = {'tipo_documento': tipo_documento, 'number_electronic': key.get('clave'),
                     'sequence': key.get('consecutivo'), 'name': key.get('consecutivo'),
@@ -2086,7 +2128,7 @@ class AccountInvoiceElectronic(models.Model):
         self.ensure_one()
         code = REFERENCE_DOCUMENT_CODES.get(self.tipo_documento)
         if not code:
-            # The Point of Sale posts with _post, without action_post's «Incomplete reference data» check.
+            # cr_electronic_invoice_pos posts with _post, without action_post's «Incomplete reference data» check.
             _logger.warning("%s (voucher type %s) has no Hacienda reference document type: the note that reverses "
                             "it has no referenced document type and Hacienda will reject it", self.display_name,
                             self.tipo_documento)
@@ -2098,9 +2140,9 @@ class AccountInvoiceElectronic(models.Model):
     def _cr_refer_to_reversed_entry(self):
         """A customer credit note posted with action_post but made outside the reversal wizard (created from the
         backend, an import or another module) only knows the document it reverses (reversed_entry_id): it refers
-        to it, with what Hacienda reads in InformacionReferencia and nobody else set. It does not cover the Point
-        of Sale, which posts its invoices with _post: there cr_electronic_invoice_pos sets the reference when it
-        creates the note (pos.order._cr_refund_reference). The referenced
+        to it, with what Hacienda reads in InformacionReferencia and nobody else set. It does not cover the Point of
+        Sale of cr_electronic_invoice_pos, which posts its invoices with _post and sets the reference when it
+        creates the note (pos.order._cr_refund_reference); cr_pos_einvoice posts them with action_post. The referenced
         document type follows the reversed document (FE 01, TE 04...); the reference code is 01 «Anula
         Documento de Referencia» when the note reverses its whole amount, else 02 «Corrige monto». Whatever the
         wizard, the user or another module already set is kept."""
@@ -2284,7 +2326,8 @@ class AccountInvoiceElectronic(models.Model):
                                                                 inv.tipo_documento,
                                                                 sequence,
                                                                 sucursal_id,
-                                                                terminal_id)
+                                                                terminal_id,
+                                                                inv._cr_einvoice_situation())
                 if response_json:
                     inv.number_electronic = response_json.get('clave')
                     inv.sequence = response_json.get('consecutivo')
@@ -2294,6 +2337,17 @@ class AccountInvoiceElectronic(models.Model):
             inv.state_tributacion = False
         # e.g. core's "auto-post similar bills?" suggestion, shown after posting
         return result
+
+    def _cr_payment_method_totals(self, total, vat_given_back=0.0):
+        """The means of payment of the document as (code, amount) pairs, adding up to its total. The amount is
+        only reported when there is more than one: a single one goes without it."""
+        self.ensure_one()
+        return [(str(self.payment_methods_id.sequence), None)]
+
+    def _cr_einvoice_situation(self):
+        """Situation of the document for its electronic number (a key of SituacionComprobante)."""
+        self.ensure_one()
+        return 'sininternet' if self.cr_offline_sale_datetime else 'normal'
 
     def _cr_corrects_a_ticket(self):
         """Whether this note corrects a ticket through other notes: a debit note that cancels the credit note of a
@@ -2467,6 +2521,8 @@ class AccountInvoiceElectronic(models.Model):
                 'product_id': product.id,
                 'price_unit': -iva_devuelto,
                 'quantity': 1,
+                # it gives VAT back: it must not be taxed by the account's or the company's default tax
+                'tax_ids': [Command.clear()],
             }
             if product.property_account_income_id:
                 vals['account_id'] = product.property_account_income_id.id
@@ -2763,25 +2819,31 @@ class AccountInvoiceElectronic(models.Model):
             partner.economic_activities_ids = economic_activities
             partner.name = json_response["name"]
 
+    def _xml_download_hash_get(self):
+        """The secret that opens the XML download of this invoice; it is made once, at random, and never derived from the
+        id or the consecutive number, so nobody can guess the link of another invoice."""
+        self.ensure_one()
+        invoice = self.sudo()
+        if not invoice.xml_download_hash:
+            invoice.xml_download_hash = secrets.token_urlsafe(32)
+        return invoice.xml_download_hash
+
+    def _xml_attachments(self):
+        """The signed XML and the answer of the tax office of this invoice, the only files the download may give."""
+        self.ensure_one()
+        invoice = self.sudo()
+        if not invoice.number_electronic or not invoice.tipo_documento:
+            return self.env['ir.attachment']
+        names = {
+            'xml_comprobante': invoice.tipo_documento + '_' + invoice.number_electronic + '.xml',
+            'xml_respuesta_tributacion': 'AHC_' + invoice.number_electronic + '.xml',
+        }
+        found = self.env['ir.attachment'].sudo()
+        for field, name in names.items():
+            found |= found.search([('res_model', '=', invoice._name), ('res_id', '=', invoice.id),
+                                   ('res_field', '=', field), ('name', '=', name)], limit=1)
+        return found
+
     def get_xml_document(self, invoice_id):
-        tab_id = []
         invoice = self.env['account.move'].sudo().browse(invoice_id)
-        domain = [('res_model', '=', invoice._name),
-                  ('res_id', '=', invoice.id),
-                  ('res_field', '=', 'xml_comprobante'),
-                  ('name', '=', invoice.tipo_documento + '_' + invoice.number_electronic + '.xml')]
-        attachment = self.env['ir.attachment'].sudo().search(domain, limit=1)
-        if attachment:
-            tab_id.append(attachment.id)
-            domain_resp = [('res_model', '=', invoice._name),
-                           ('res_id', '=', invoice.id),
-                           ('res_field', '=', 'xml_respuesta_tributacion'),
-                           ('name', '=', 'AHC_' + invoice.number_electronic + '.xml')]
-            attachment_resp = self.env['ir.attachment'].sudo().search(domain_resp, limit=1)
-
-            if attachment_resp:
-                tab_id.append(attachment_resp.id)
-
-        tab_ids_str = ','.join(str(i) for i in tab_id)
-        url = f'/web/binary/download_document?tab_id={tab_ids_str}&invoice_id={invoice_id}'
-        return url
+        return f'/cr_einvoice/download/{invoice._xml_download_hash_get()}'

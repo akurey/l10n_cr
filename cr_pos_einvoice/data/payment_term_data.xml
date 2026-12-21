@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <!-- For a sale on account of a customer without a credit term. The days can be changed. -->
+    <record id="payment_term_on_account" model="account.payment.term">
+        <field name="name">8 days (point of sale on account)</field>
+        <field name="sale_conditions_id" ref="cr_electronic_invoice.SaleConditions_2"/>
+        <field name="line_ids" eval="[(5, 0, 0), (0, 0, {'value': 'percent', 'value_amount': 100.0, 'nb_days': 8})]"/>
+    </record>
+</odoo>

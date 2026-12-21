@@ -36,3 +36,7 @@ PRs into `qa` and wrong `gh pr create` pairs).
 
 **For Claude Code:** new `feature/` and `bugfix/` PRs always use `--base develop`; `hotfix/` uses
 `--base 19.0`. Open release PRs (`develop` → `19.0`) only when the user asks.
+
+## Public repository
+
+This repo is public: no client or server data, no `Co-Authored-By` or `Claude-Session` lines in commits. Bump the manifest version when a module changes and run `ruff` before pushing.

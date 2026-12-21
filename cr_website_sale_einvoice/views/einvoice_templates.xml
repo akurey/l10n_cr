@@ -152,4 +152,79 @@
             </t>
         </xpath>
     </template>
+
+    <!-- Identification typed with Hacienda's lookup while typing (static/src/interactions/einvoice_lookup.js). -->
+    <template id="einvoice_form_lookup" inherit_id="einvoice_form" name="Electronic invoice form with Hacienda lookup">
+        <xpath expr="//form" position="replace">
+            <t t-set="receptor" t-value="order_einvoice_partner or einvoice_partner.browse()"/>
+            <t t-set="id_types" t-value="einvoice_partner.env['identification.type'].sudo().search([('code', 'in', ('01', '02', '03', '04'))], order='code')"/>
+            <t t-set="typed" t-value="request.session.pop('cr_einvoice_typed', None) or {}"/>
+            <t t-set="current_type" t-value="typed.get('id_code') or pending.get('id_code') or receptor.identification_id.code or '01'"/>
+            <t t-set="current_vat" t-value="typed.get('number') or pending.get('number') or receptor.vat or ''"/>
+            <form t-att-action="action" method="post" class="o_cr_einvoice_form o_cr_einvoice_lookup border rounded-3 p-3 bg-white">
+                <input type="hidden" name="csrf_token" t-att-value="request.csrf_token()"/>
+                <div t-if="einvoice_error" class="alert alert-danger" role="alert" t-out="einvoice_error"/>
+                <div class="form-check form-switch mb-2">
+                    <input class="form-check-input" type="checkbox" role="switch" id="cr_einvoice_requested"
+                           name="requested" value="1" t-att-checked="requested or bool(pending) or bool(typed)"/>
+                    <label class="form-check-label" for="cr_einvoice_requested">I want an electronic invoice</label>
+                </div>
+                <p class="small text-muted o_cr_einvoice_ticket_note">Otherwise we send you an electronic ticket.</p>
+                <div class="o_cr_einvoice_fields">
+                    <p t-if="not requested and not pending and not typed" class="small fw-bold mb-2">Fill in the data and press «Save».</p>
+                    <div class="row g-2">
+                        <div class="col-md-5">
+                            <label class="form-label" for="cr_einvoice_type">Identification type</label>
+                            <select class="form-select" id="cr_einvoice_type" name="identification_type">
+                                <t t-foreach="id_types" t-as="id_type">
+                                    <option t-att-value="id_type.code" t-att-selected="id_type.code == current_type" t-out="id_type.name"/>
+                                </t>
+                            </select>
+                        </div>
+                        <div class="col-md-7">
+                            <label class="form-label" for="cr_einvoice_vat">Identification number</label>
+                            <input class="form-control" id="cr_einvoice_vat" name="vat" inputmode="numeric"
+                                   autocomplete="off" t-att-value="current_vat" placeholder="112340567"/>
+                        </div>
+                    </div>
+                    <!-- Hacienda's answer while the number is typed (static/src/js/einvoice_lookup.js); what the server
+                         already knows of this order is in .o_cr_einvoice_current until the number changes. -->
+                    <div id="cr_einvoice_lookup" class="mt-2">
+                        <span hidden="hidden" data-msg="loading">Asking Hacienda…</span>
+                        <span hidden="hidden" data-msg="name">Name at Hacienda:</span>
+                        <span hidden="hidden" data-msg="unconfirmed">Hacienda did not confirm this data: we review it before issuing the invoice. If there is a mistake, write to us.</span>
+                        <span hidden="hidden" data-msg="activity">Economic activity</span>
+                        <span hidden="hidden" data-msg="choose">Choose the activity for the invoice</span>
+                        <span hidden="hidden" data-msg="failed">We could not ask Hacienda. You can save anyway and we review it.</span>
+                        <div class="o_cr_einvoice_result"/>
+                        <div class="o_cr_einvoice_current">
+                        <div t-if="pending.get('lookup')">
+                            <p class="mb-1">Name at Hacienda: <strong t-out="pending['lookup']['name']"/></p>
+                            <label class="form-label" for="cr_einvoice_activity">Economic activity</label>
+                            <select class="form-select" id="cr_einvoice_activity" name="activity" required="required">
+                                <option value="">Choose the activity for the invoice</option>
+                                <t t-foreach="pending['lookup']['choices']" t-as="activity">
+                                    <option t-att-value="activity[0]" t-out="'%s - %s' % (activity[0], activity[1])"/>
+                                </t>
+                            </select>
+                        </div>
+                        <p t-elif="receptor and requested" class="small mt-2 mb-0">Issued to <strong t-out="receptor.name"/>.</p>
+                        <p t-if="receptor and requested and not pending and not receptor.cr_einvoice_checked" class="small text-warning-emphasis mt-1 mb-0">
+                            Hacienda did not confirm this data: we review it before issuing the invoice. If there is a mistake, write to us.
+                        </p>
+                        </div>
+                    </div>
+                    <div class="mt-2">
+                        <label class="form-label" for="cr_einvoice_email">E-mail where the invoice arrives</label>
+                        <input class="form-control" type="email" id="cr_einvoice_email" name="einvoice_email"
+                               t-att-value="typed.get('email') or pending.get('email') or receptor.email or einvoice_partner.email or request.env.user.email"
+                               placeholder="accounting@company.com"/>
+                        <p class="small text-muted mt-1 mb-0">It can be your accountant's or your company's.</p>
+                    </div>
+                    <p class="small text-muted mt-2 mb-2">The name and economic activity come from Hacienda's registry.</p>
+                </div>
+                <div class="text-end o_cr_einvoice_save_row"><button type="submit" class="btn btn-outline-primary o_cr_einvoice_save">Save</button></div>
+            </form>
+        </xpath>
+    </template>
 </odoo>
