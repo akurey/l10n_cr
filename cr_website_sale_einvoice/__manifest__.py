@@ -1,6 +1,6 @@
 {
     'name': 'Costa Rica eCommerce Electronic Invoice',
-    'version': '19.0.1.2.0',
+    'version': '19.0.1.3.0',
     'summary': 'Customers ask for an electronic invoice in their name at checkout; otherwise an electronic ticket',
     'category': 'Website/Website',
     'author': 'Akurey',
