@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from lxml import etree
 from odoo import Command, fields
-from odoo.tests import tagged
+from odoo.tests import Form, tagged
 from odoo.tests.common import TransactionCase
 
 from ..models import api_facturae, fe_enums
@@ -139,6 +139,41 @@ class TestTransactionType(TransactionCase):
         self.assertEqual(line.price_unit, 4000.0)
         line.transaction_type = '01'
         self.assertEqual(line.price_unit, 10000.0, "a price typed by hand does not survive a change of type")
+
+    def test_a_price_typed_by_hand_survives_a_change_between_types_other_than_own_use(self):
+        """MIG-289: 369 bottles at a price typed by hand showed the list price after the type was touched."""
+        line = self._invoice().invoice_line_ids
+        line.price_unit = 6500.0
+        line.transaction_type = '02'
+        self.assertEqual(line.price_unit, 6500.0)
+        line.transaction_type = '01'
+        self.assertEqual(line.price_unit, 6500.0)
+        line.write({'transaction_type': '01'})
+        self.assertEqual(line.price_unit, 6500.0)
+
+    def test_a_price_typed_by_hand_survives_the_type_in_an_invoice_not_saved_yet(self):
+        """The screen: product, price and quantity, then the type, in a line that does not exist yet."""
+        form = Form(self.env['account.move'].with_context(default_move_type='out_invoice'))
+        form.partner_id = self.customer
+        with form.invoice_line_ids.new() as line:
+            line.product_id = self.product
+            line.price_unit = 6500.0
+            line.quantity = 369
+            line.transaction_type = '02'
+            self.assertEqual(line.price_unit, 6500.0)
+        invoice = form.save()
+        self.assertEqual(invoice.invoice_line_ids.price_unit, 6500.0)
+
+    def test_own_use_in_an_invoice_not_saved_yet_goes_to_cost_and_back(self):
+        form = Form(self.env['account.move'].with_context(default_move_type='out_invoice'))
+        form.partner_id = self.customer
+        with form.invoice_line_ids.new() as line:
+            line.product_id = self.product
+            line.price_unit = 6500.0
+            line.transaction_type = '03'
+            self.assertEqual(line.price_unit, 4000.0)
+            line.transaction_type = '01'
+            self.assertEqual(line.price_unit, 10000.0)
 
     def test_the_labels_and_the_help_are_translated(self):
         """The .po entries need their model reference, or Odoo drops them silently."""

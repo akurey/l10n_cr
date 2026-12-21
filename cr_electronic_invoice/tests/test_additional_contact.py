@@ -82,5 +82,6 @@ class TestAdditionalContact(TransactionCase):
         self.assertEqual(mail.recipient_ids, self.customer | self.contact)
 
         order.action_confirm()
-        invoice = order._create_invoices()
+        # A database may invoice an order as soon as it is confirmed.
+        invoice = order.invoice_ids or order._create_invoices()
         self.assertEqual(invoice.additional_contact_id, self.contact)

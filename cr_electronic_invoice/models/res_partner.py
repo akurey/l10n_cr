@@ -14,6 +14,8 @@ _logger = logging.getLogger(__name__)
 # Authorization type (nota 7) of a Free Trade Zone exoneration (Ley 7210, Ley 9635): granted by law, so it has no
 # expiration date and is always 100 %; it covers only the goods and services of the company's activity.
 FREE_TRADE_ZONE = '08'
+# Seconds to wait for Hacienda's taxpayer registry while a person waits on a form or a checkout page.
+HACIENDA_TIMEOUT = 5
 
 
 class PartnerElectronic(models.Model):
@@ -124,6 +126,27 @@ class PartnerElectronic(models.Model):
                     if self.vat.isdigit() and len(self.vat) != 10:
                         raise UserError(_('La identificación tipo NITE debe contener 10 dígitos, ' +
                                           'sin ceros al inicio y sin guiones.'))
+
+    def _cr_hacienda_lookup(self, number):
+        """Look an identification up in Hacienda's public taxpayer registry.
+
+        Returns a dict with `name`, `id_code`, `activities` (Hacienda's active ones) and `choices`
+        ([code, description]), JSON-friendly so a web session can keep it; or None when Hacienda does
+        not answer or does not know the number.
+        """
+        answer = api_facturae.get_economic_activities(self, vat=number, timeout=HACIENDA_TIMEOUT)
+        if answer.get('status') != 200:
+            _logger.info("Hacienda taxpayer lookup unavailable: %s", answer.get('text'))
+            return None
+        activities = [activity for activity in answer.get('activities') or []
+                      if activity.get('estado') == 'A' and activity.get('codigo')]
+        return {
+            'name': (answer.get('name') or '').strip(),
+            'id_code': answer.get('id_type'),
+            'activities': activities,
+            'choices': [[activity['codigo'], activity.get('descripcion') or activity['codigo']]
+                        for activity in activities],
+        }
 
     def action_get_economic_activities(self):
         if self.env.company.frm_ws_ambiente == 'disabled':
