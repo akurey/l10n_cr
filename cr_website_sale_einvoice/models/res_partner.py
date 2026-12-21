@@ -1,4 +1,4 @@
-from odoo import _, fields, models
+from odoo import _, api, fields, models
 from odoo.exceptions import UserError
 
 from odoo.addons.cr_electronic_invoice.models.identification import LEGAL_ID_CODE, clean_identification, is_legal_id
@@ -18,6 +18,40 @@ class ResPartner(models.Model):
     cr_einvoice_requested_by_id = fields.Many2one(
         'res.partner', string="Electronic Invoice Requested By", copy=False, index='btree_not_null',
         help="The website customer who asked for electronic invoices in this partner's name (a third party).")
+
+    def _get_frontend_writable_fields(self):
+        """The website's address forms offer the canton and the district."""
+        return super()._get_frontend_writable_fields() | {'county_id', 'district_id'}
+
+    @api.model
+    def _cr_address_values(self, vals):
+        """The postal code (province + canton + district codes) and the city (the canton) follow the district, when a
+        district is given: the website's address form sends the district, not the codes."""
+        if not vals.get('district_id'):
+            return vals
+        district = self.env['res.country.district'].sudo().browse(vals['district_id'])
+        county = district.county_id
+        state = county.state_id
+        if state.code and county.code and district.code:
+            vals = dict(vals, zip=f'{state.code}{county.code}{district.code}', city=county.name)
+        return vals
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        return super().create([self._cr_address_values(vals) for vals in vals_list])
+
+    def write(self, vals):
+        return super().write(self._cr_address_values(vals))
+
+    def _cr_purge_unused_receptors(self, customer):
+        """Delete the invoice receptors this customer typed at checkout and no order or invoice uses (the numbers
+        tried before the right one): their data lives only with the order that needs it."""
+        receptors = self.sudo().with_context(active_test=False).search([('cr_einvoice_requested_by_id', '=',
+                                                                         customer.id)])
+        used = self.env['sale.order'].sudo().search([('cr_einvoice_partner_id', 'in',
+                                                      receptors.ids)]).cr_einvoice_partner_id
+        used |= self.env['account.move'].sudo().search([('partner_id', 'in', receptors.ids)]).partner_id
+        (receptors - used).unlink()
     cr_einvoice_checked = fields.Boolean(
         string="Billing Data Checked with Hacienda", copy=False,
         help="Set when the customer saved their electronic invoice data on the website and Hacienda's registry "

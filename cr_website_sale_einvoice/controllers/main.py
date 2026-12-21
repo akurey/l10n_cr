@@ -141,6 +141,24 @@ class EinvoiceWebsiteSale(WebsiteSale):
 
 class EinvoicePortal(CustomerPortal):
 
+    def _validate_address_values(self, address_values, partner_sudo, address_type, *args, **kwargs):
+        """Costa Rica: the canton must be in the province, and the district in the canton (the postal code, which
+        tells the GAM from the rest of the country, is built from them). The same in the account and at checkout."""
+        invalid_fields, missing_fields, error_messages = super()._validate_address_values(
+            address_values, partner_sudo, address_type, *args, **kwargs)
+        country = request.env['res.country'].browse(address_values.get('country_id')).exists()
+        if country.code != 'CR':
+            return invalid_fields, missing_fields, error_messages
+        county = request.env['res.country.county'].sudo().browse(address_values.get('county_id') or []).exists()
+        district = request.env['res.country.district'].sudo().browse(address_values.get('district_id') or []).exists()
+        if county and county.state_id.id != address_values.get('state_id'):
+            invalid_fields.add('county_id')
+            error_messages.append(_("Choose a canton of the selected province."))
+        if district and district.county_id != county:
+            invalid_fields.add('district_id')
+            error_messages.append(_("Choose a district of the selected canton."))
+        return invalid_fields, missing_fields, error_messages
+
     @http.route('/my/einvoice', type='http', auth='user', website=True, methods=['GET', 'POST'])
     def portal_einvoice(self, identification_type=None, vat=None, activity=None, **kw):
         """The customer's electronic invoice data, in their account."""

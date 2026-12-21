@@ -354,3 +354,15 @@ msgstr "Los contribuyentes reciben factura electrónica salvo que elijan tiquete
 #: model_terms:ir.ui.view,arch_db:cr_website_sale_einvoice.res_config_settings_view_form
 msgid "Orders entered by sales are invoiced with a ticket or an invoice, as website orders."
 msgstr "Las órdenes ingresadas por ventas se facturan con tiquete o factura, como las del sitio web."
+
+#. module: cr_website_sale_einvoice
+#. odoo-python
+#: code:addons/cr_website_sale_einvoice/controllers/main.py:0
+msgid "Choose a canton of the selected province."
+msgstr "Elegí un cantón de la provincia seleccionada."
+
+#. module: cr_website_sale_einvoice
+#. odoo-python
+#: code:addons/cr_website_sale_einvoice/controllers/main.py:0
+msgid "Choose a district of the selected canton."
+msgstr "Elegí un distrito del cantón seleccionado."
