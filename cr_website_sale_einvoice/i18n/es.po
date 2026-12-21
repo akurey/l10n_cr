@@ -366,3 +366,59 @@ msgstr "Elegí un cantón de la provincia seleccionada."
 #: code:addons/cr_website_sale_einvoice/controllers/main.py:0
 msgid "Choose a district of the selected canton."
 msgstr "Elegí un distrito del cantón seleccionado."
+
+#. module: cr_website_sale_einvoice
+msgid "I want an electronic invoice"
+msgstr "Quiero factura electrónica"
+
+#. module: cr_website_sale_einvoice
+msgid "Otherwise we send you an electronic ticket."
+msgstr "Sin ella, te enviamos un tiquete electrónico."
+
+#. module: cr_website_sale_einvoice
+msgid "Fill in the data and press «Save»."
+msgstr "Completá los datos y tocá «Guardar»."
+
+#. module: cr_website_sale_einvoice
+msgid "Asking Hacienda…"
+msgstr "Consultando Hacienda…"
+
+#. module: cr_website_sale_einvoice
+msgid "Name at Hacienda:"
+msgstr "Nombre en Hacienda:"
+
+#. module: cr_website_sale_einvoice
+msgid "Hacienda did not confirm this data: we review it before issuing the invoice. If there is a mistake, write to us."
+msgstr "Hacienda no confirmó estos datos: los revisamos antes de emitir la factura. Si hay un error, escribinos."
+
+#. module: cr_website_sale_einvoice
+msgid "Choose the activity for the invoice"
+msgstr "Elegí la actividad para la factura"
+
+#. module: cr_website_sale_einvoice
+msgid "We could not ask Hacienda. You can save anyway and we review it."
+msgstr "No pudimos consultar Hacienda. Podés guardar igual y lo revisamos."
+
+#. module: cr_website_sale_einvoice
+msgid "Issued to "
+msgstr "Se emite a "
+
+#. module: cr_website_sale_einvoice
+msgid "E-mail where the invoice arrives"
+msgstr "Correo donde llega la factura"
+
+#. module: cr_website_sale_einvoice
+msgid "It can be your accountant's or your company's."
+msgstr "Puede ser el de tu contador o tu empresa."
+
+#. module: cr_website_sale_einvoice
+msgid "The name and economic activity come from Hacienda's registry."
+msgstr "El nombre y la actividad económica salen del registro de Hacienda."
+
+#. module: cr_website_sale_einvoice
+msgid "Hacienda registers this number with another identification type. Check the type."
+msgstr "Hacienda registra este número con otro tipo de identificación. Revisá el tipo."
+
+#. module: cr_website_sale_einvoice
+msgid "Sign in to ask for an invoice."
+msgstr "Iniciá sesión para pedir una factura."

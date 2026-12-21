@@ -1,6 +1,6 @@
 {
     'name': 'Costa Rica eCommerce Electronic Invoice',
-    'version': '19.0.1.4.0',
+    'version': '19.0.1.5.0',
     'summary': 'Customers ask for an electronic invoice in their name at checkout; otherwise an electronic ticket',
     'category': 'Website/Website',
     'author': 'Akurey',
@@ -18,6 +18,7 @@
         'web.assets_frontend': [
             'cr_website_sale_einvoice/static/src/scss/einvoice.scss',
             'cr_website_sale_einvoice/static/src/interactions/einvoice_toggle.js',
+            'cr_website_sale_einvoice/static/src/interactions/einvoice_lookup.js',
         ],
     },
     'installable': True,
