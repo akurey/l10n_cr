@@ -14,6 +14,7 @@ def set_partner_placeholder(env):
 def post_init_hook(env):
     set_partner_placeholder(env)
     fill_iva_codes(env)
+    env['account.fiscal.position']._cr_ensure_positions()
 
 
 def fill_iva_codes(env):

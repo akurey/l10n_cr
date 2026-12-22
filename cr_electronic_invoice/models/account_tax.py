@@ -66,6 +66,8 @@ class IvaCodeType(models.Model):
                 'description': False, 'amount': self.amount - points, 'has_exoneration': True,
                 'tax_root': self.id, 'percentage_exoneration': points,
                 'fiscal_position_ids': [fields.Command.set(fiscal_position.ids)] if fiscal_position else False,
+                # the copy must not inherit the replacements of the IVA it comes from
+                'replacing_tax_ids': [fields.Command.clear()],
             })
         elif fiscal_position and tax.fiscal_position_ids and fiscal_position not in tax.fiscal_position_ids:
             tax.fiscal_position_ids = [fields.Command.link(fiscal_position.id)]
@@ -86,6 +88,13 @@ class IvaCodeType(models.Model):
             else:
                 result |= iva
         return result
+
+    def _cr_price_from_included(self, amount, currency, product=None):
+        """The price to store so that `amount` is what is charged with these taxes."""
+        if not self or all(tax.price_include for tax in self):
+            return amount
+        return self.with_context(force_price_include=True).compute_all(
+            amount, currency, 1.0, product=product)['total_excluded']
 
     def tax_compute_exoneration(self):
         if self.percentage_exoneration <= 13:

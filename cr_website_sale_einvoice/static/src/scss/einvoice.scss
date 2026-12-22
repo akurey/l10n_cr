@@ -11,3 +11,5 @@
 .o_cr_einvoice_form:not(:has(#cr_einvoice_third_party:checked)) .o_cr_einvoice_third {
     display: none;
 }
+
+.o_cr_einvoice_lookup:has(#cr_einvoice_requested:not(:checked)) .o_cr_einvoice_save_row { display: none; }

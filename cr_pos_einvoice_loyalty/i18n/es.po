@@ -1,0 +1,39 @@
+# Translation of Odoo Server.
+# This file contains the translation of the following modules:
+#	* cr_pos_einvoice_loyalty
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Odoo Server 19.0\n"
+"Report-Msgid-Bugs-To: \n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: \n"
+"Plural-Forms: \n"
+
+#. module: cr_pos_einvoice_loyalty
+#: model:ir.model.fields,field_description:cr_pos_einvoice_loyalty.field_loyalty_program__cr_discount_code_id
+msgid "Discount Code on the Invoice"
+msgstr "Código de descuento en la factura"
+
+#. module: cr_pos_einvoice_loyalty
+#: model:ir.model.fields,help:cr_pos_einvoice_loyalty.field_loyalty_program__cr_discount_code_id
+msgid ""
+"How Hacienda reads the discount of this program on the electronic document: "
+"for example 04 for a discount by volume or 06 for a promotion. Left empty, 07"
+" (commercial)."
+msgstr ""
+"Cómo lee Hacienda el descuento de este programa en el comprobante "
+"electrónico: por ejemplo 04 para un descuento por volumen o 06 para uno "
+"promocional. Vacío, 07 (comercial)."
+
+#. module: cr_pos_einvoice_loyalty
+#. odoo-python
+#: code:addons/cr_pos_einvoice_loyalty/models/loyalty_program.py:0
+msgid ""
+"The program \"%s\" cannot use the discount code %s: gifts, bonuses and "
+"\"other\" discounts are written on the document by hand."
+msgstr ""
+"El programa \"%s\" no puede usar el código de descuento %s: regalías, "
+"bonificaciones y descuentos «otros» se escriben a mano en el comprobante."

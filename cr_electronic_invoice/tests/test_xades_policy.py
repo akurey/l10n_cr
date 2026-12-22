@@ -14,13 +14,11 @@ from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
 
 from ..models import api_facturae
-from ..xades.context2 import POLICY_V44, PolicyId2, PolicyId2Exception
+from ..xades.context2 import POLICY_V42, POLICY_V44, PolicyId2, PolicyId2Exception
 
 NS = {'ds': 'http://www.w3.org/2000/09/xmldsig#', 'xades': 'http://uri.etsi.org/01903/v1.3.2#'}
 SHA1 = 'http://www.w3.org/2000/09/xmldsig#sha1'
 SHA256 = 'http://www.w3.org/2001/04/xmlenc#sha256'
-POLICY_V42 = ('https://www.hacienda.go.cr/ATV/ComprobanteElectronico/docs/esquemas/2016/v4.2/'
-              'ResolucionComprobantesElectronicosDGT-R-48-2016_4.2.pdf')
 
 
 @tagged('post_install', '-at_install')
@@ -50,7 +48,8 @@ class TestXadesPolicy(TransactionCase):
         return root.find('.//xades:SignaturePolicyIdentifier/xades:SignaturePolicyId', NS)
 
     def test_signs_with_the_policy_in_force(self):
-        policy = self._policy(self._sign())
+        root = self._sign()
+        policy = self._policy(root)
         self.assertEqual(policy.findtext('xades:SigPolicyId/xades:Identifier', namespaces=NS), POLICY_V44)
         self.assertEqual(
             POLICY_V44,
@@ -60,7 +59,6 @@ class TestXadesPolicy(TransactionCase):
         self.assertEqual(policy.findtext('xades:SigPolicyHash/ds:DigestValue', namespaces=NS),
                          'DWxin1xWOeI8OuWQXazh4VjLWAaCLAA954em7DMh0h8=')
         # the rest of the signature is unchanged
-        root = self._policy(self._sign()).getroottree().getroot()
         self.assertEqual(root.find('.//ds:SignatureMethod', NS).get('Algorithm'),
                          'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256')
         self.assertTrue(root.findtext('.//ds:SignatureValue', namespaces=NS))

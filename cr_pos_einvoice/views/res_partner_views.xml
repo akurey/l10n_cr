@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_partner_form" model="ir.ui.view">
+        <field name="name">res.partner.form.cr.pos.einvoice</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="cr_electronic_invoice.view_res_partner_inherit"/>
+        <field name="arch" type="xml">
+            <field name="identification_id" position="after">
+                <!-- accounting users already have both fields in this form -->
+                <field name="economic_activities_ids" invisible="1"
+                       groups="!account.group_account_user,!account.group_account_readonly"/>
+                <field name="activity_id" groups="!account.group_account_user,!account.group_account_readonly"
+                       domain="[('id', 'in', economic_activities_ids)]"
+                       options="{'no_create': True, 'no_open': True}" invisible="not context.get('cr_pos_lookup')"/>
+            </field>
+        </field>
+    </record>
+</odoo>
