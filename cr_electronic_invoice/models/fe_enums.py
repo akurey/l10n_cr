@@ -8,6 +8,12 @@ UrlHaciendaRecepcion = {
     'api-prod': 'https://api.comprobanteselectronicos.go.cr/recepcion/v1/recepcion/',
 }
 
+# Documents Hacienda received from an issuer (GET, paged with offset/limit)
+UrlHaciendaComprobantes = {
+    'api-stag': 'https://api-sandbox.comprobanteselectronicos.go.cr/recepcion/v1/comprobantes',
+    'api-prod': 'https://api.comprobanteselectronicos.go.cr/recepcion/v1/comprobantes',
+}
+
 TipoCedula = {   # no se está usando !!
     'Fisico': 'fisico',
     'Juridico': 'juridico',
