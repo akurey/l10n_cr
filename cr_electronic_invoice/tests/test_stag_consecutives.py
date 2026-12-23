@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+from odoo import fields
 from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 from odoo.tests.common import TransactionCase
@@ -111,3 +112,32 @@ class TestStagConsecutives(TransactionCase):
         })
         with self.assertRaises(AccessError):
             self.company.with_user(user).action_sync_stag_consecutives()
+
+    def test_moves_the_range_of_today(self):
+        """A sequence with date ranges hands out the numbers of today's range, not its own."""
+        self.fe.use_date_range = True
+        self._sync([FakeResponse([{'clave': clave('00100001010000000396')}], 1)])
+        today = self.fe.date_range_ids.filtered(
+            lambda r: r.date_from <= fields.Date.context_today(self.fe) <= r.date_to)
+        self.assertEqual(today.number_next_actual, 397)
+
+    def test_moves_the_rep_sequence_payments_use(self):
+        """Whichever REP sequence next_by_code picks for the company (there may be several), it goes on past
+        the numbers Hacienda holds."""
+        self.env['ir.sequence'].create({
+            'name': 'REP propia', 'code': 'sequence.REP', 'padding': 10, 'company_id': self.company.id})
+        self._sync([FakeResponse([{'clave': clave('00100001100000000198')}], 1)])
+        self.assertEqual(self.env['ir.sequence'].with_company(self.company).next_by_code('sequence.REP'),
+                         '0000000199')
+
+    def test_leaves_a_shared_sequence_of_a_company_in_production(self):
+        self.env['res.company'].create({'name': 'Otra en produccion', 'frm_ws_ambiente': 'api-prod'})
+        self.fe.company_id = False
+        self._sync([FakeResponse([{'clave': clave('00100001010000000396')}], 1)])
+        self.assertEqual(self.fe.number_next_actual, 5)
+        self.assertIn(self.fe.name, self.company.message_ids[0].body)
+
+    def test_an_unexpected_answer_is_an_error(self):
+        unexpected = FakeResponse({'items': []}, 0, status_code=200)
+        with self.assertRaises(UserError):
+            self._sync([unexpected])

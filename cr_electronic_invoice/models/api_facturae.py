@@ -325,9 +325,13 @@ def get_issued_consecutives(company, token):
                               status=response.status_code,
                               detail=response.headers.get('X-Error-Cause') or '-'))
         try:
-            page = response.json() or []
+            page = response.json()
         except ValueError:
+            page = None
+        if page is None:
             page = []
+        if not isinstance(page, list):
+            raise UserError(_('Hacienda answered the list of documents in an unexpected format.'))
         for clave in _claves(page):
             if clave[9:21] != cedula:
                 continue

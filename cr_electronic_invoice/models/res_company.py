@@ -310,23 +310,38 @@ class CompanyElectronic(models.Model):
                 subject=_('Error'),
                 body=_("Datos Incorrectos"))
 
+    @staticmethod
+    def _cr_stag_add_sequences(plan, record, branch, sequence_fields):
+        """Adds the sequences of a journal (or a till) to the plan under its branch and terminal."""
+        for field, tipo in sequence_fields:
+            if record[field]:
+                plan[record[field]].add(branch + (fe_enums.TipoDocumento[tipo],))
+
     def _cr_stag_sequence_plan(self, highest):
         """{sequence: (branch, terminal, document type code) it numbers}. A journal numbers its documents under
         its own branch and terminal (or the company's); the company-wide FEC and REP sequences number under
         every branch, so they take all the ones Hacienda holds for their type."""
         plan = defaultdict(set)
-        for journal in self.env['account.journal'].search([('company_id', '=', self.id)]):
+        # sudo: the caller is an administrator, and the company may not be one of their active companies
+        for journal in self.env['account.journal'].sudo().search([('company_id', '=', self.id)]):
             branch = (journal.sucursal or self.sucursal_MR, journal.terminal or self.terminal_MR)
-            for field, tipo in _JOURNAL_SEQUENCES:
-                if journal[field]:
-                    plan[journal[field]].add(branch + (fe_enums.TipoDocumento[tipo],))
-        rep = self.env['ir.sequence'].search(
-            [('code', '=', 'sequence.REP'), ('company_id', 'in', (self.id, False))], limit=1)
-        for sequence, tipo in ((self.FEC_sequence_id, 'FEC'), (rep, 'REP')):
-            if sequence:
-                code = fe_enums.TipoDocumento[tipo]
+            self._cr_stag_add_sequences(plan, journal, branch, _JOURNAL_SEQUENCES)
+        # every sequence next_by_code('sequence.REP') may pick for this company: moving one forward is harmless
+        reps = self.env['ir.sequence'].sudo().search(
+            [('code', '=', 'sequence.REP'), ('company_id', 'in', (self.id, False))])
+        for sequences, tipo in ((self.FEC_sequence_id, 'FEC'), (reps, 'REP')):
+            code = fe_enums.TipoDocumento[tipo]
+            for sequence in sequences:
                 plan[sequence] |= {key for key in highest if key[2] == code}
         return plan
+
+    def _cr_sequence_counter(self, sequence):
+        """What hands out the next number: the sequence, or its range for today when it uses date ranges."""
+        if not sequence.use_date_range:
+            return sequence
+        today = fields.Date.context_today(self)
+        date_range = sequence.date_range_ids.filtered(lambda r: r.date_from <= today <= r.date_to)[:1]
+        return date_range or sequence._create_date_range_seq(today)
 
     def action_sync_stag_consecutives(self):
         """Test databases share Hacienda's test environment, so a number another database already sent is
@@ -341,13 +356,22 @@ class CompanyElectronic(models.Model):
         stand_in = self.env.user.new({'company_id': self.id})
         token = api_facturae.get_token_hacienda(stand_in, self.frm_ws_ambiente)
         highest = api_facturae.get_issued_consecutives(self, token)
-        changes = []
+        # a sequence without a company may also number the real documents of a company in production
+        production_elsewhere = self.sudo().search_count(
+            [('id', '!=', self.id), ('frm_ws_ambiente', '=', 'api-prod')])
+        changes, skipped = [], []
         for sequence, keys in self._cr_stag_sequence_plan(highest).items():
+            sequence = sequence.sudo()
             top = max((highest.get(key, 0) for key in keys), default=0)
-            current = sequence.number_next_actual
-            if top >= current:
-                sequence.sudo().write({'number_next': top + 1})
-                changes.append((sequence.display_name, current, top + 1))
+            counter = self._cr_sequence_counter(sequence)
+            current = counter.number_next_actual
+            if top < current:
+                continue
+            if not sequence.company_id and production_elsewhere:
+                skipped.append(sequence.display_name)
+                continue
+            counter.write({'number_next': top + 1})
+            changes.append((sequence.display_name, current, top + 1))
         if changes:
             rows = Markup('').join(
                 Markup('<li>%s: %s &rarr; %s</li>') % (name, before, after) for name, before, after in sorted(changes))
@@ -358,6 +382,9 @@ class CompanyElectronic(models.Model):
                                            'sequence was already past the numbers Hacienda holds.')
         body += Markup('<p>%s</p>') % _('Acceptance messages (CCE, CPCE, RCE) are not listed by Hacienda and '
                                          'were not checked.')
+        if skipped:
+            body += Markup('<p>%s</p>') % _(
+                'Not moved because they are shared with a company in production: %s', ', '.join(sorted(skipped)))
         self.message_post(subject=_('Info'), body=body)
         return {
             'type': 'ir.actions.client',
