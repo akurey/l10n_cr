@@ -19,7 +19,7 @@ from cryptography.hazmat.backends import default_backend
 from odoo import _, tools
 from odoo.exceptions import AccessError, UserError
 from xml.sax.saxutils import escape
-from ..xades.context2 import XAdESContext2, PolicyId2, create_xades_epes_signature
+from ..xades.context2 import POLICY_V44, XAdESContext2, PolicyId2, create_xades_epes_signature
 
 from lxml import etree
 
@@ -42,8 +42,16 @@ class HaciendaUnavailable(UserError):
     """
 
 
-def sign_xml(cert, password, xml, policy_id='https://www.hacienda.go.cr/ATV/ComprobanteElectronico/docs/esquemas/'
-             '2016/v4.2/ResolucionComprobantesElectronicosDGT-R-48-2016_4.2.pdf'):
+def sign_xml(cert, password, xml, policy_id=POLICY_V44):
+    """Sign the receipt with an XAdES-EPES signature under the signature policy in force (Anexo 2 v4.4).
+
+    The digest of the policy is never downloaded while signing: only the policies in PolicyId2.cache
+    can be used.
+    """
+    if policy_id not in PolicyId2.cache:
+        raise UserError(_(
+            'No se puede firmar el comprobante: la política de firma %s no es una de las conocidas por el '
+            'módulo de factura electrónica.', policy_id))
     root = etree.fromstring(xml)
     signature = create_xades_epes_signature()
 
