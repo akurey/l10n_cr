@@ -279,6 +279,80 @@ def get_token_hacienda(inv, tipo_ambiente):
     return token_hacienda
 
 
+# Hacienda answers at most 50 documents per page of GET /comprobantes
+COMPROBANTES_PAGE_SIZE = 50
+# A guard against a paging answer that never ends: 20.000 documents
+COMPROBANTES_MAX_PAGES = 400
+# A clave: country and date, the issuer's identification (alphanumeric for the new cedulas juridicas),
+# then consecutive, situation and security code
+_CLAVE_COMPROBANTE = re.compile(r'\d{9}[0-9A-Z]{12}\d{29}')
+
+
+def _claves(node):
+    """Every key in a GET /comprobantes answer: the documents and, nested in each one, its credit and debit
+    notes and its payment receipts."""
+    if isinstance(node, dict):
+        clave = node.get('clave')
+        if isinstance(clave, str) and _CLAVE_COMPROBANTE.fullmatch(clave.upper()):
+            yield clave.upper()
+        for value in node.values():
+            yield from _claves(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _claves(value)
+
+
+def get_issued_consecutives(company, token):
+    """The highest consecutive number Hacienda already holds for each (branch, terminal, document type code)
+    the company issued, read from GET /comprobantes of the company's environment. The key holds the
+    consecutive in positions 22 to 41: branch (3), terminal (5), document type (2) and number (10)."""
+    code = company.identification_id.code
+    if not code:
+        raise UserError(_('Select the type of issuer identification in the company profile'))
+    cedula = clean_identification(company.vat, code).zfill(12)
+    endpoint = fe_enums.UrlHaciendaComprobantes[company.frm_ws_ambiente]
+    headers = {'Authorization': 'Bearer ' + token}
+    highest = {}
+    offset = 0
+    for _page in range(COMPROBANTES_MAX_PAGES):
+        try:
+            response = requests.get(endpoint, headers=headers, timeout=HACIENDA_TIMEOUT, params={
+                'emisor': code + cedula, 'offset': offset, 'limit': COMPROBANTES_PAGE_SIZE})
+        except requests.exceptions.RequestException as e:
+            raise HaciendaUnavailable(_('Hacienda could not be reached to list the documents: %s', e)) from None
+        if response.status_code >= 500:
+            raise HaciendaUnavailable(_('Hacienda did not answer the list of documents (HTTP %s).',
+                                        response.status_code))
+        if response.status_code not in (200, 206):
+            raise UserError(_('Hacienda refused the list of documents (HTTP %(status)s: %(detail)s).',
+                              status=response.status_code,
+                              detail=response.headers.get('X-Error-Cause') or '-'))
+        try:
+            page = response.json()
+        except ValueError:
+            page = None
+        if page is None:
+            page = []
+        if not isinstance(page, list):
+            raise UserError(_('Hacienda answered the list of documents in an unexpected format.'))
+        for clave in _claves(page):
+            if clave[9:21] != cedula:
+                continue
+            consecutivo = clave[21:41]
+            key = (int(consecutivo[0:3]), int(consecutivo[3:8]), consecutivo[8:10])
+            highest[key] = max(highest.get(key, 0), int(consecutivo[10:]))
+        # Content-Range: "<offset>-<limit>/<total>"
+        total = re.search(r'/(\d+)\s*$', response.headers.get('Content-Range') or '')
+        offset += len(page)
+        if not page or (int(total.group(1)) <= offset if total else len(page) < COMPROBANTES_PAGE_SIZE):
+            break
+    else:
+        # a partial highest number would leave sequences behind while reporting success
+        raise UserError(_('Hacienda holds more documents than can be read at once (%s pages). No sequence was '
+                          'moved.', COMPROBANTES_MAX_PAGES))
+    return highest
+
+
 def refresh_token_hacienda(tipo_ambiente, token):
 
     headers = {}

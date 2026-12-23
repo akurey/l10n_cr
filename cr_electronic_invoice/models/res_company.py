@@ -1,14 +1,25 @@
 
 
+from collections import defaultdict
 from datetime import datetime, timedelta
 
 import phonenumbers
+from markupsafe import Markup
 
 from odoo import models, fields, api, _
 from odoo.exceptions import AccessError, UserError
 from odoo.tools import format_date
 
-from . import api_facturae
+from . import api_facturae, fe_enums
+
+# Journal sequence of each document type, by Hacienda's document type code
+_JOURNAL_SEQUENCES = (
+    ('FE_sequence_id', 'FE'),
+    ('ND_sequence_id', 'ND'),
+    ('NC_sequence_id', 'NC'),
+    ('TE_sequence_id', 'TE'),
+    ('FEE_sequence_id', 'FEE'),
+)
 
 _TIPOS_CONFIRMACION = (
     # Provides listing of types of comprobante confirmations
@@ -298,6 +309,94 @@ class CompanyElectronic(models.Model):
             self.message_post(
                 subject=_('Error'),
                 body=_("Datos Incorrectos"))
+
+    @staticmethod
+    def _cr_stag_add_sequences(plan, record, branch, sequence_fields):
+        """Adds the sequences of a journal (or a till) to the plan under its branch and terminal."""
+        for field, tipo in sequence_fields:
+            if record[field]:
+                plan[record[field]].add(branch + (fe_enums.TipoDocumento[tipo],))
+
+    def _cr_stag_sequence_plan(self, highest):
+        """{sequence: (branch, terminal, document type code) it numbers}. A journal numbers its documents under
+        its own branch and terminal (or the company's); the company-wide FEC and REP sequences number under
+        every branch, so they take all the ones Hacienda holds for their type."""
+        plan = defaultdict(set)
+        # sudo: the caller is an administrator, and the company may not be one of their active companies
+        for journal in self.env['account.journal'].sudo().search([('company_id', '=', self.id)]):
+            branch = (journal.sucursal or self.sucursal_MR, journal.terminal or self.terminal_MR)
+            self._cr_stag_add_sequences(plan, journal, branch, _JOURNAL_SEQUENCES)
+        # every sequence next_by_code('sequence.REP') may pick for this company: moving one forward is harmless
+        reps = self.env['ir.sequence'].sudo().search(
+            [('code', '=', 'sequence.REP'), ('company_id', 'in', (self.id, False))])
+        for sequences, tipo in ((self.FEC_sequence_id, 'FEC'), (reps, 'REP')):
+            code = fe_enums.TipoDocumento[tipo]
+            for sequence in sequences:
+                plan[sequence] |= {key for key in highest if key[2] == code}
+        return plan
+
+    def _cr_sequence_counter(self, sequence):
+        """What hands out the next number: the sequence, or its range for today when it uses date ranges."""
+        if not sequence.use_date_range:
+            return sequence
+        today = fields.Date.context_today(self)
+        date_range = sequence.date_range_ids.filtered(lambda r: r.date_from <= today <= r.date_to)[:1]
+        return date_range or sequence._create_date_range_seq(today)
+
+    def action_sync_stag_consecutives(self):
+        """Test databases share Hacienda's test environment, so a number another database already sent is
+        rejected ("La numeración consecutiva ... ya existe"). Moves each electronic document sequence past the
+        highest number Hacienda holds for it. Never moves a sequence back."""
+        self.ensure_one()
+        if not self.env.user.has_group('base.group_system'):
+            raise AccessError(_('Only an administrator may change the numbering of electronic documents.'))
+        if self.frm_ws_ambiente != 'api-stag':
+            raise UserError(_('The numbering is only synchronised with Hacienda in the test environment. In '
+                              'production the numbering in Odoo is the one that counts.'))
+        stand_in = self.env.user.new({'company_id': self.id})
+        token = api_facturae.get_token_hacienda(stand_in, self.frm_ws_ambiente)
+        highest = api_facturae.get_issued_consecutives(self, token)
+        # a sequence without a company may also number the real documents of a company in production
+        production_elsewhere = self.sudo().search_count(
+            [('id', '!=', self.id), ('frm_ws_ambiente', '=', 'api-prod')])
+        changes, skipped = [], []
+        for sequence, keys in self._cr_stag_sequence_plan(highest).items():
+            sequence = sequence.sudo()
+            top = max((highest.get(key, 0) for key in keys), default=0)
+            counter = self._cr_sequence_counter(sequence)
+            current = counter.number_next_actual
+            if top < current:
+                continue
+            owner = sequence.company_id
+            if (owner != self and owner.frm_ws_ambiente == 'api-prod') if owner else production_elsewhere:
+                skipped.append(sequence.display_name)
+                continue
+            counter.write({'number_next': top + 1})
+            changes.append((sequence.display_name, current, top + 1))
+        if changes:
+            rows = Markup('').join(
+                Markup('<li>%s: %s &rarr; %s</li>') % (name, before, after) for name, before, after in sorted(changes))
+            body = Markup('%s<ul>%s</ul>') % (
+                _('Numbering synchronised with Hacienda (test environment). Next numbers:'), rows)
+        else:
+            body = Markup('<p>%s</p>') % _('Numbering synchronised with Hacienda (test environment): every '
+                                           'sequence was already past the numbers Hacienda holds.')
+        body += Markup('<p>%s</p>') % _('Acceptance messages (CCE, CPCE, RCE) are not listed by Hacienda and '
+                                         'were not checked.')
+        if skipped:
+            body += Markup('<p>%s</p>') % _(
+                'Not moved because they are shared with a company in production: %s', ', '.join(sorted(skipped)))
+        self.message_post(subject=_('Info'), body=body)
+        return {
+            'type': 'ir.actions.client',
+            'tag': 'display_notification',
+            'params': {
+                'type': 'success',
+                'message': _('%s sequences moved forward.', len(changes)) if changes
+                else _('No sequence needed to move.'),
+                'next': {'type': 'ir.actions.act_window_close'},
+            },
+        }
 
     def get_expiration_date(self):
         if self.signature and self.frm_pin:
