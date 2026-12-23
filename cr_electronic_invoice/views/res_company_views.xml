@@ -85,6 +85,7 @@
                         </group>
                         <group cols="2">
                             <button name="test_get_token" type="object" string="Test get token" colspan="2" invisible="frm_ws_ambiente == 'disabled'"/>
+                            <button name="action_sync_stag_consecutives" type="object" string="Sync numbering with Hacienda (test)" colspan="2" groups="base.group_system" invisible="frm_ws_ambiente != 'api-stag'" help="Moves each electronic document sequence past the highest number Hacienda's test environment already holds for this company, so documents sent from a test database are not rejected as duplicates."/>
                             <field name="frm_ws_ambiente" widget="radio"/>
                         </group>
                         <group cols="2" invisible="frm_ws_ambiente == 'disabled'">
