@@ -4259,3 +4259,91 @@ msgstr "Precio de venta como lo paga el cliente, con IVA. Escribilo aquí y el p
 #: model:ir.model.fields,help:cr_electronic_invoice.field_product_combo_item__cr_extra_price_incl_tax
 msgid "What choosing this option adds for the customer, with VAT."
 msgstr "Lo que suma para el cliente escoger esta opción, con IVA."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/api_facturae.py:0
+msgid "Hacienda could not be reached to list the documents: %s"
+msgstr "No se pudo contactar a Hacienda para listar los comprobantes: %s"
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/api_facturae.py:0
+msgid "Hacienda did not answer the list of documents (HTTP %s)."
+msgstr "Hacienda no respondió la lista de comprobantes (HTTP %s)."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/api_facturae.py:0
+msgid "Hacienda refused the list of documents (HTTP %(status)s: %(detail)s)."
+msgstr "Hacienda rechazó la consulta de comprobantes (HTTP %(status)s: %(detail)s)."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/res_company.py:0
+msgid "Only an administrator may change the numbering of electronic documents."
+msgstr "Solo un administrador puede cambiar la numeración de los comprobantes electrónicos."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/res_company.py:0
+msgid "The numbering is only synchronised with Hacienda in the test environment. In production the numbering in Odoo is the one that counts."
+msgstr "La numeración solo se sincroniza con Hacienda en el ambiente de pruebas. En producción manda la numeración de Odoo."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/res_company.py:0
+msgid "Numbering synchronised with Hacienda (test environment). Next numbers:"
+msgstr "Numeración sincronizada con Hacienda (ambiente de pruebas). Siguientes números:"
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/res_company.py:0
+msgid "Numbering synchronised with Hacienda (test environment): every sequence was already past the numbers Hacienda holds."
+msgstr "Numeración sincronizada con Hacienda (ambiente de pruebas): todas las secuencias ya estaban por encima de los números que tiene Hacienda."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/res_company.py:0
+msgid "Acceptance messages (CCE, CPCE, RCE) are not listed by Hacienda and were not checked."
+msgstr "Hacienda no lista los mensajes de aceptación (CCE, CPCE, RCE), así que no se revisaron."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/res_company.py:0
+msgid "%s sequences moved forward."
+msgstr "Se adelantaron %s secuencias."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/res_company.py:0
+msgid "No sequence needed to move."
+msgstr "Ninguna secuencia tuvo que moverse."
+
+#. module: cr_electronic_invoice
+#: model_terms:ir.ui.view,arch_db:cr_electronic_invoice.view_company_form_inherit
+msgid "Sync numbering with Hacienda (test)"
+msgstr "Sincronizar numeración con Hacienda (pruebas)"
+
+#. module: cr_electronic_invoice
+#: model_terms:ir.ui.view,arch_db:cr_electronic_invoice.view_company_form_inherit
+msgid "Moves each electronic document sequence past the highest number Hacienda's test environment already holds for this company, so documents sent from a test database are not rejected as duplicates."
+msgstr "Adelanta cada secuencia de comprobantes electrónicos por encima del número más alto que el ambiente de pruebas de Hacienda ya tiene para esta compañía, para que los comprobantes enviados desde una base de prueba no se rechacen por consecutivo repetido."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/api_facturae.py:0
+msgid "Hacienda holds more documents than can be read at once (%s pages). No sequence was moved."
+msgstr "Hacienda tiene más comprobantes de los que se pueden leer de una vez (%s páginas). No se movió ninguna secuencia."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/api_facturae.py:0
+msgid "Hacienda answered the list of documents in an unexpected format."
+msgstr "Hacienda respondió la lista de comprobantes en un formato inesperado."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/res_company.py:0
+msgid "Not moved because they are shared with a company in production: %s"
+msgstr "No se movieron porque las comparte una compañía en producción: %s"
