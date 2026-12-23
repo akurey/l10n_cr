@@ -137,6 +137,27 @@ class TestStagConsecutives(TransactionCase):
         self.assertEqual(self.fe.number_next_actual, 5)
         self.assertIn(self.fe.name, self.company.message_ids[0].body)
 
+    def test_leaves_a_sequence_owned_by_a_company_in_production(self):
+        other = self.env['res.company'].create({'name': 'Duena en produccion', 'frm_ws_ambiente': 'api-prod'})
+        self.fe.company_id = other
+        self._sync([FakeResponse([{'clave': clave('00100001010000000396')}], 1)])
+        self.assertEqual(self.fe.number_next_actual, 5)
+        self.assertIn(self.fe.name, self.company.message_ids[0].body)
+
+    def test_alphanumeric_legal_id(self):
+        """The new cedulas juridicas hold letters, and so does the clave that embeds them."""
+        self.company.vat = '3-101-A00001'
+        key = clave('00100001010000000396', '3101A00001')
+        _result, get = self._sync([FakeResponse([{'clave': key}], 1)])
+        self.assertEqual(get.call_args.kwargs['params']['emisor'], '02' + '3101A00001'.zfill(12))
+        self.assertEqual(self.fe.number_next_actual, 397)
+
+    def test_too_many_pages_moves_nothing(self):
+        page = [{'clave': clave('00100001010000000396')}]
+        with patch.object(api_facturae, 'COMPROBANTES_MAX_PAGES', 2), self.assertRaises(UserError):
+            self._sync([FakeResponse(page, 10), FakeResponse(page, 10)])
+        self.assertEqual(self.fe.number_next_actual, 5)
+
     def test_an_unexpected_answer_is_an_error(self):
         unexpected = FakeResponse({'items': []}, 0, status_code=200)
         with self.assertRaises(UserError):

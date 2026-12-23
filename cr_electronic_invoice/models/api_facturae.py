@@ -283,6 +283,9 @@ def get_token_hacienda(inv, tipo_ambiente):
 COMPROBANTES_PAGE_SIZE = 50
 # A guard against a paging answer that never ends: 20.000 documents
 COMPROBANTES_MAX_PAGES = 400
+# A clave: country and date, the issuer's identification (alphanumeric for the new cedulas juridicas),
+# then consecutive, situation and security code
+_CLAVE_COMPROBANTE = re.compile(r'\d{9}[0-9A-Z]{12}\d{29}')
 
 
 def _claves(node):
@@ -290,8 +293,8 @@ def _claves(node):
     notes and its payment receipts."""
     if isinstance(node, dict):
         clave = node.get('clave')
-        if isinstance(clave, str) and len(clave) == 50 and clave.isdigit():
-            yield clave
+        if isinstance(clave, str) and _CLAVE_COMPROBANTE.fullmatch(clave.upper()):
+            yield clave.upper()
         for value in node.values():
             yield from _claves(value)
     elif isinstance(node, list):
@@ -343,6 +346,10 @@ def get_issued_consecutives(company, token):
         offset += len(page)
         if not page or (int(total.group(1)) <= offset if total else len(page) < COMPROBANTES_PAGE_SIZE):
             break
+    else:
+        # a partial highest number would leave sequences behind while reporting success
+        raise UserError(_('Hacienda holds more documents than can be read at once (%s pages). No sequence was '
+                          'moved.', COMPROBANTES_MAX_PAGES))
     return highest
 
 

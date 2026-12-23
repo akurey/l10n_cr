@@ -4333,6 +4333,12 @@ msgstr "Adelanta cada secuencia de comprobantes electrónicos por encima del nú
 #. module: cr_electronic_invoice
 #. odoo-python
 #: code:addons/cr_electronic_invoice/models/api_facturae.py:0
+msgid "Hacienda holds more documents than can be read at once (%s pages). No sequence was moved."
+msgstr "Hacienda tiene más comprobantes de los que se pueden leer de una vez (%s páginas). No se movió ninguna secuencia."
+
+#. module: cr_electronic_invoice
+#. odoo-python
+#: code:addons/cr_electronic_invoice/models/api_facturae.py:0
 msgid "Hacienda answered the list of documents in an unexpected format."
 msgstr "Hacienda respondió la lista de comprobantes en un formato inesperado."
 

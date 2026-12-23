@@ -367,7 +367,8 @@ class CompanyElectronic(models.Model):
             current = counter.number_next_actual
             if top < current:
                 continue
-            if not sequence.company_id and production_elsewhere:
+            owner = sequence.company_id
+            if (owner != self and owner.frm_ws_ambiente == 'api-prod') if owner else production_elsewhere:
                 skipped.append(sequence.display_name)
                 continue
             counter.write({'number_next': top + 1})
